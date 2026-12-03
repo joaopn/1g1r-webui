@@ -4,13 +4,15 @@ them against the DAT.
 Identification is igir's checksum match first; for files igir leaves unmatched on
 platforms with copier headers, the header-stripped data is looked up by CRC and size, and
 on platforms with several byte orders, a swapped file's data in the native order. A Wii U
-.wua, which igir cannot read, is matched by the disc checksums its conversion recorded.
+.wua, which igir cannot read, is matched by the disc the Wii U list holds for it: found by
+the .wua's own checksum, else by the folder checksum of the game folder it holds.
 Without an active DAT the scan still takes the inventory, which is all conversion needs.
 """
 
 import fnmatch
 import json
 import os
+import shutil
 import sqlite3
 import time
 import zipfile
@@ -30,10 +32,13 @@ from g1r import (
     igir,
     journal,
     mounts,
+    moves,
     nca,
+    stopping,
     terminal,
     titledb,
     titles,
+    wiiu,
 )
 from g1r.config import Settings
 from g1r.conversion import ZIP_SUFFIX
@@ -64,6 +69,8 @@ METHOD_HASHEOUS = "hasheous"  # also in grouping.SINGLE_FILE_METHODS
 METHOD_FUZZY = "fuzzy"  # also in grouping.SINGLE_FILE_METHODS
 METHOD_MANUAL = "manual"
 CHECKSUM_SCORE = 1.0
+# The folder a .wua made elsewhere is unpacked into, inside its work folder.
+WUA_UNPACKED = "unpacked"
 
 # (settings, dat file, folder[, merge=mode]) -> report rows
 ReportRunner = Callable[..., list[igir.ReportRow]]
@@ -568,7 +575,6 @@ class Scanner:
         if left:
             raise ConvertFirst(f"{left} files to convert or discard first; nothing identified")
         final = [f for f in files if f.rel_path not in waiting]
-        found.discs = self._disc_checksums(conn, label)
         # The files this scan identifies; with `rematch`, the matched ones count as found.
         again = final
         if rematch:
@@ -615,6 +621,8 @@ class Scanner:
                 f"inventory only, {len(files)} files: this platform has no active DAT, so "
                 f"nothing was identified (add one in Settings → DATs)"
             )
+        # Read only when a DAT can match them: a .wua made elsewhere is unpacked for it.
+        found.discs = self._listed_discs(conn, root, final, found, progress)
         parts = {
             e.lower() for e in self.settings.platforms.profiles[folder.platform].part_extensions
         }
@@ -694,16 +702,71 @@ class Scanner:
             summary.append(f"{online} of them via Hasheous")
         return "; ".join(summary + notes)
 
-    @staticmethod
-    def _disc_checksums(conn, label: str) -> dict[str, ContentHash]:
-        """The disc checksums the conversions recorded for files of the set (Wii U .wua)."""
-        return {
-            rel: ContentHash(hashing.FULL, size, crc32, md5, sha1)
-            for rel, size, crc32, md5, sha1 in conn.execute(
-                "SELECT rel_path, size, crc32, md5, sha1 FROM disc_checksum WHERE folder_label = ?",
-                (label,),
+    def _listed_discs(
+        self, conn, root: Path, files, found: "Found", progress: Progress
+    ) -> dict[str, ContentHash]:
+        """The disc of each .wua among `files`, from the Wii U list: by the .wua's own size
+        and SHA-1, else (a .wua made by Cemu or another tool) by the folder checksum of a
+        game folder it holds, read once by unpacking it. Both are cached per file."""
+        wuas = [f for f in files if f.rel_path.lower().endswith(self._wua_suffix)]
+        chunk = self.settings.hashing.chunk_bytes
+        discs: dict[str, ContentHash] = {}
+        for f in progress.each("Reading .wua checksums", wuas):
+            sha1 = found.cache.get(
+                f,
+                step(wiiu.WUA_SHA1_STEP),
+                lambda f=f: wiiu.file_sha1(root / f.rel_path, chunk, stopping.check),
             )
-        }
+            row = conn.execute(
+                "SELECT disc_size, disc_crc32, disc_md5, disc_sha1 FROM wiiu_list "
+                "WHERE wua_size = ? AND wua_sha1 = ?",
+                (f.size, sha1),
+            ).fetchone()
+            if row is not None:
+                discs[f.rel_path] = ContentHash(hashing.FULL, *row)
+        elsewhere = [f for f in wuas if f.rel_path not in discs]
+        for f in progress.each("Unpacking .wua files made elsewhere", elsewhere):
+            try:
+                sums = found.cache.get(
+                    f, step("wua-folders"), lambda f=f: self._folder_sums(root / f.rel_path, f.size)
+                )
+            except wiiu.WiiUError:
+                # Unreadable: no record, tried again by the next scan.
+                continue
+            for folder_sha1 in sums:
+                row = conn.execute(
+                    "SELECT disc_size, disc_crc32, disc_md5, disc_sha1 FROM wiiu_list "
+                    "WHERE folder_sha1 = ?",
+                    (folder_sha1,),
+                ).fetchone()
+                if row is not None:
+                    discs[f.rel_path] = ContentHash(hashing.FULL, *row)
+                    break
+        return discs
+
+    def _folder_sums(self, wua: Path, size: int) -> list[str]:
+        """The folder checksum of each folder at the top of a .wua (a game, its update, its
+        DLC; a hidden folder is never a title), read from a copy unpacked into its work
+        folder beside it and deleted right after. WiiUError when it cannot be unpacked."""
+        work = moves.work_path(self.settings.apply, wua)
+        # Left by an interrupted scan: the scan holds the set, nothing else writes there.
+        shutil.rmtree(work, ignore_errors=True)
+        try:
+            work.mkdir()
+            unpacked = work / WUA_UNPACKED
+            wiiu.run_zarchive(self.settings.zarchive, wua, unpacked, size)
+            folders = sorted(unpacked.iterdir()) if unpacked.is_dir() else []
+            return [
+                wiiu.read_tree(
+                    folder, self.settings.hashing.chunk_bytes, stopping.check, per_file=False
+                ).checksum
+                for folder in folders
+                if folder.is_dir() and not folder.is_symlink() and not folder.name.startswith(".")
+            ]
+        except OSError as exc:
+            raise wiiu.WiiUError(str(exc)) from exc
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
 
     @staticmethod
     def _matched(conn, label: str, found: "Found") -> set[str]:
@@ -733,16 +796,16 @@ class Scanner:
         self, entry, dat: Dat, named, platform, root, roms, unmatched, found, progress, run_igir
     ) -> None:
         """One DAT's turn: igir's checksum match (on platforms whose files igir reads), the
-        recorded disc checksums, then the header-stripped check, on the files no earlier step
+        Wii U list's discs, then the header-stripped check, on the files no earlier step
         identified. `run_igir`: the folder's igir cache and time limit."""
         sha1 = entry.version["sha1"]
         if self.settings.platforms.profiles[platform].igir_reads:
             self._igir_pass(entry, dat, platform, root, roms, found, progress, run_igir, named)
         recorded = [f for f in unmatched() if f.rel_path in found.discs]
         if recorded:
-            # A .wua (Wii U), which igir cannot read: what its conversion recorded of the disc.
+            # A .wua (Wii U), which igir cannot read: its disc, from the Wii U list.
             index = _disc_index(dat)
-            for f in progress.each(f"Matching recorded disc checksums{named}", recorded):
+            for f in progress.each(f"Matching Wii U discs{named}", recorded):
                 disc = found.discs[f.rel_path]
                 games = index.get((disc.sha1, disc.size), set())
                 games |= index.get((disc.crc32, disc.size), set())
@@ -819,7 +882,7 @@ class Scanner:
         """`_content_hashes` without storing the result: safe to run for several files at
         once (each touches only its own cache entry)."""
         if f.rel_path.lower().endswith(self._wua_suffix):
-            # Never read: what the conversion recorded of the disc, if it did.
+            # Never read: its disc from the Wii U list, if it is there.
             return content_hashes(
                 self.settings, platform, root / f.rel_path, recorded=found.discs.get(f.rel_path)
             )
@@ -869,7 +932,7 @@ class Scanner:
         if f.rel_path.lower().endswith(RVZ_SUFFIX):
             return "the disc could not be read"
         if f.rel_path.lower().endswith(self._wua_suffix):
-            return "no disc checksum recorded (converted outside the app)"
+            return "not in the Wii U list (its disc was never converted here)"
         if any(
             rel == f.rel_path and member.name.lower().endswith(RVZ_SUFFIX)
             for rel, member in found.members
@@ -939,7 +1002,7 @@ class Scanner:
                 # Not a size: a key equal only for the same disc of the same game.
                 return rvz_identity(root / f.rel_path)
             if f.kind == "rom" and f.rel_path.lower().endswith(self._wua_suffix):
-                # The disc's, as recorded (None without a record: never compared).
+                # The disc's, from the Wii U list (None without a row: never compared).
                 disc = found.discs.get(f.rel_path)
                 return disc.size if disc else None
             if f.kind == "rom":
@@ -974,7 +1037,7 @@ class Scanner:
                 keys[f.rel_path] = (size, "")
                 continue
             if f.rel_path.lower().endswith(self._wua_suffix):
-                # The recorded disc's SHA-1 decides already.
+                # The listed disc's SHA-1 decides already.
                 keys[f.rel_path] = (size, found.discs[f.rel_path].sha1)
                 continue
             start = found.cache.get(

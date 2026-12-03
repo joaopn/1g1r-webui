@@ -5,6 +5,8 @@ disc sector. `WuxReader` gives the disc's bytes from any seekable file object (a
 or a .wux member of a zip opened with `ZipFile.open`); stored sectors used more than once are
 kept in memory (up to `wiiu.sector_cache_bytes`) so a zip member is not read backwards for
 them. `disc_digests` hashes the disc as the uncompressed image, sector by sector.
+`read_tree` gives a game folder's folder checksum, which identifies a .wua through the Wii U
+list whichever tool packed it.
 
 `decrypt_game` writes the game (GM) partition's files the way Cemu reads a title folder
 (code/, content/, meta/). The disc key opens the partition table and the system (SI)
@@ -19,6 +21,7 @@ put in a message.
 import hashlib
 import shutil
 import struct
+import subprocess
 import zlib
 from array import array
 from collections import Counter
@@ -29,7 +32,8 @@ from typing import BinaryIO
 
 from Cryptodome.Cipher import AES
 
-from g1r.config import WiiUConfig
+from g1r import stopping
+from g1r.config import WiiUConfig, ZArchiveConfig
 
 # (bytes done, bytes in all)
 Progress = Callable[[int, int], None]
@@ -40,6 +44,13 @@ WRONG_DISC_KEY = "the disc key is wrong: it does not open this disc"
 WRONG_COMMON_KEY = "the Wii U common key is wrong: the game's file table does not decrypt"
 DAMAGED_FST = f"the game's file table is damaged: {BAD_DUMP}"
 HASH_SIZE = hashlib.sha1().digest_size
+# The folder checksum's fields: a path in UTF-8 (a name that is not, as its bytes), a size,
+# each ending in a NUL byte.
+PATH_ENCODING = "utf-8"
+PATH_ERRORS = "surrogateescape"
+FIELD_END = b"\0"
+# The scan's file cache step holding a .wua's own SHA-1; a conversion stores it for its output.
+WUA_SHA1_STEP = "wua-sha1"
 
 
 class WiiUError(Exception):
@@ -188,6 +199,106 @@ def disc_digests(reader: WuxReader, progress: Progress | None = None) -> DiscDig
     return DiscDigests(
         reader.size, format(crc, reader.config.crc_format), md5.hexdigest(), sha1.hexdigest()
     )
+
+
+@dataclass(frozen=True)
+class ListEntry:
+    """A row of the Wii U list: the disc a .wua was made from, the folder checksum of its
+    game folder (`read_tree`), and the .wua's own size and SHA-1."""
+
+    disc: DiscDigests
+    folder_sha1: str
+    wua_size: int
+    wua_sha1: str
+
+
+@dataclass(frozen=True)
+class Tree:
+    """A folder read once: the folders under it and each file's size and SHA-1 (SHA-1 ""
+    when not asked for), by POSIX path relative to it, and its folder checksum."""
+
+    folders: frozenset[str]
+    files: dict[str, tuple[int, str]]
+    checksum: str
+
+
+def read_tree(
+    folder: Path, chunk_bytes: int, check: Callable[[], None], per_file: bool = True
+) -> Tree:
+    """`folder`'s files and its folder checksum, from one read of each file.
+
+    The folder checksum is one SHA-1 over the folder's regular files in sorted order of
+    their POSIX path relative to `folder` (Python str order), each fed as its path in
+    UTF-8, a NUL byte, its size in decimal ASCII, a NUL byte, then its bytes. Folders (empty
+    ones too) are not part of it. A link, or anything else that is neither a file nor a
+    folder, is refused. `check` runs between chunks (a stop raises there); `per_file`: also
+    each file's own SHA-1."""
+    entries = {}
+    for path in folder.rglob("*"):
+        check()
+        entries[path.relative_to(folder).as_posix()] = path
+    folders, files = set(), {}
+    whole = hashlib.sha1(usedforsecurity=False)
+    for name in sorted(entries):
+        path = entries[name]
+        if path.is_symlink():
+            raise WiiUError(f"{name} is a link")
+        if path.is_dir():
+            folders.add(name)
+            continue
+        if not path.is_file():
+            raise WiiUError(f"{name} is not a file")
+        size = path.stat().st_size
+        whole.update(name.encode(PATH_ENCODING, PATH_ERRORS) + FIELD_END)
+        whole.update(str(size).encode("ascii") + FIELD_END)
+        own = hashlib.sha1(usedforsecurity=False)
+        with path.open("rb") as handle:
+            while chunk := handle.read(chunk_bytes):
+                check()
+                whole.update(chunk)
+                if per_file:
+                    own.update(chunk)
+        files[name] = (size, own.hexdigest() if per_file else "")
+    return Tree(frozenset(folders), files, whole.hexdigest())
+
+
+def file_sha1(path: Path, chunk_bytes: int, check: Callable[[], None]) -> str:
+    """The SHA-1 of a file (a .wua's own checksum), `check` between chunks."""
+    digest = hashlib.sha1(usedforsecurity=False)
+    with path.open("rb") as handle:
+        while chunk := handle.read(chunk_bytes):
+            check()
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+class ZArchiveError(WiiUError):
+    """ZArchive failed; the message says how."""
+
+
+def run_zarchive(config: ZArchiveConfig, source: Path, output: Path, size: int) -> None:
+    """`zarchive <source> <output>`: packs a folder into a new file (it refuses an existing
+    one), or extracts a file into a folder. Its time limit grows with `size` (bytes). Run
+    through `stopping.run`, so a stopped conversion kills it."""
+    timeout = min(
+        config.timeout_seconds + size / config.min_bytes_per_second,
+        config.max_timeout_seconds,
+    )
+    try:
+        result = stopping.run(
+            [config.binary, str(source), str(output)],
+            timeout,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ZArchiveError(str(exc)) from exc
+    if result.returncode != 0:
+        detail = (result.stdout or "").strip().splitlines()
+        raise ZArchiveError(detail[-1] if detail else f"it exited with {result.returncode}")
 
 
 def _cipher(key: bytes, iv: bytes):

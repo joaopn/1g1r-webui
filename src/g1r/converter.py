@@ -156,11 +156,11 @@ class Swapped:
 @dataclass(frozen=True)
 class Converted:
     """A conversion's output: its stat, what the run reports about it ("" for nothing), and
-    for a Wii U disc the checksums of the disc it was made from (recorded with it)."""
+    for a Wii U disc its row of the Wii U list."""
 
     stat: os.stat_result
     warning: str = ""
-    disc: wiiu.DiscDigests | None = None
+    listed: wiiu.ListEntry | None = None
 
 
 class Converter:
@@ -184,7 +184,7 @@ class Converter:
             raise moves.MoveError(f"{step.destination} already exists")
         temp = moves.temp_path(self.config, step.destination)
         warning = ""
-        disc = None
+        listed = None
         try:
             if step.recipe in (conversion.RECIPE_DISC, conversion.RECIPE_ARCHIVE_DISC):
                 warning = self._disc(step, temp)
@@ -197,7 +197,7 @@ class Converter:
             elif step.recipe == conversion.RECIPE_NSP:
                 self._nsp(step, temp)
             elif step.recipe == conversion.RECIPE_WIIU:
-                disc = self._wiiu(step, temp)
+                listed = self._wiiu(step, temp)
             elif step.member is None:
                 self._wrap(step.source, temp)
             else:
@@ -213,7 +213,7 @@ class Converter:
             temp.unlink(missing_ok=True)
             raise
         moves.fsync_dir(step.destination.parent)
-        return Converted(step.destination.stat(), warning, disc)
+        return Converted(step.destination.stat(), warning, listed)
 
     def _wrap(self, source: Path, temp: Path) -> None:
         crc, size = crc_and_size(self.config.copy_chunk_bytes, source)
@@ -425,11 +425,12 @@ class Converter:
             temp.unlink(missing_ok=True)
             raise moves.MoveError(f"{step.source.name}: {exc}; nothing was changed") from exc
 
-    def _wiiu(self, step, temp: Path) -> wiiu.DiscDigests:
+    def _wiiu(self, step, temp: Path) -> wiiu.ListEntry:
         """A Wii U disc: hashed whole (its checksums are what identifies the .wua), decrypted
         into Cemu's title folder "<title ID>_v<version>", packed with ZArchive, and extracted
         again: the same folders, and every file of the same size and SHA-1. The unzipped
-        .wux goes once decrypted, the decrypted files once packed."""
+        .wux goes once decrypted, the decrypted files once packed. Returns its row of the
+        Wii U list: the folder checksum is read from the copy extracted again."""
         config = self.settings.wiiu
         name = PurePosixPath(step.member or step.source.name).name
         common = decrypt.wiiu_common_key(self.settings)
@@ -460,18 +461,21 @@ class Converter:
                     info = wiiu.decrypt_game(reader, key, common, game, _stoppable)
             except wiiu.WiiUError as exc:
                 raise moves.MoveError(f"{name}: {exc}; nothing was changed") from exc
-            game.rename(title / config.title_folder.format(**asdict(info)))
+            folder = config.title_folder.format(**asdict(info))
+            game.rename(title / folder)
             # Everything below compares with the decrypted files: the unzipped .wux goes now.
             _drop_unpacked(work)
-            tree = self._tree(title)
-            size = sum(each for each, _ in tree[1].values())
+            tree = self._tree(title / folder)
+            size = sum(each for each, _ in tree.files.values())
             self._zarchive(title, temp, size, "pack")
             shutil.rmtree(title)
             back = work / BACK
             self._zarchive(temp, back, size, "extract")
-            if self._tree(back) != tree:
+            inside = sorted(p.name for p in back.iterdir()) if back.is_dir() else []
+            if inside != [folder] or self._tree(back / folder) != tree:
                 raise moves.MoveError(f"the .wua of {name} does not give back the same files")
-            return digests
+            wua_sha1 = wiiu.file_sha1(temp, self.config.copy_chunk_bytes, stopping.check)
+            return wiiu.ListEntry(digests, tree.checksum, temp.stat().st_size, wua_sha1)
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
@@ -489,49 +493,21 @@ class Converter:
             )
         return key
 
-    def _tree(self, root: Path) -> tuple[set[str], dict[str, tuple[int, str]]]:
-        """The folders under `root`, and each file's size and SHA-1, by path."""
-        folders, files = set(), {}
-        for path in sorted(root.rglob("*")):
-            stopping.check()
-            name = path.relative_to(root).as_posix()
-            if path.is_symlink():
-                raise moves.MoveError(f"{name} is a link")
-            if path.is_dir():
-                folders.add(name)
-                continue
-            digest = hashlib.sha1(usedforsecurity=False)
-            with path.open("rb") as handle:
-                while chunk := handle.read(self.config.copy_chunk_bytes):
-                    stopping.check()
-                    digest.update(chunk)
-            files[name] = (path.stat().st_size, digest.hexdigest())
-        return folders, files
+    def _tree(self, root: Path) -> wiiu.Tree:
+        """The folders under `root`, each file's size and SHA-1 by path, and the folder
+        checksum (`wiiu.read_tree`)."""
+        try:
+            return wiiu.read_tree(root, self.config.copy_chunk_bytes, stopping.check)
+        except wiiu.WiiUError as exc:
+            raise moves.MoveError(str(exc)) from exc
 
     def _zarchive(self, source: Path, output: Path, size: int, what: str) -> None:
-        """`zarchive <source> <output>`: packs a folder into a new file (it refuses an existing
-        one), or extracts a file into a folder. Its time limit grows with `size`."""
-        config = self.settings.zarchive
-        timeout = min(
-            config.timeout_seconds + size / config.min_bytes_per_second,
-            config.max_timeout_seconds,
-        )
+        """`wiiu.run_zarchive`: packs a folder into a new file, or extracts a file into a
+        folder ("pack", "extract" in the message when it fails)."""
         try:
-            result = stopping.run(
-                [config.binary, str(source), str(output)],
-                timeout,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                errors="replace",
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
+            wiiu.run_zarchive(self.settings.zarchive, source, output, size)
+        except wiiu.ZArchiveError as exc:
             raise moves.MoveError(f"ZArchive could not {what} {source.name}: {exc}") from exc
-        if result.returncode != 0:
-            detail = (result.stdout or "").strip().splitlines()
-            told = detail[-1] if detail else f"it exited with {result.returncode}"
-            raise moves.MoveError(f"ZArchive could not {what} {source.name}: {told}")
 
     def _trailing_fill(self, step) -> tuple[int, int] | None:
         """`cards.trailing_fill` of the original, read again (an unpacked copy is gone): a

@@ -8,6 +8,7 @@ the file is touched; start-up recovery settles any step a restart cut off.
 """
 
 import hashlib
+import json
 import os
 import shutil
 import sqlite3
@@ -19,7 +20,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from g1r import cards, conversion, moves, stopping
+from g1r import cards, conversion, moves, stopping, wiiu
 from g1r.config import ApplyConfig
 from g1r.converter import CRC_FORMAT, Converted
 
@@ -96,10 +97,9 @@ RENAMED = (
     "file_cache",
     "keep_choice",
     "update_keep",
-    "disc_checksum",
 )
 # Tables without a foreign key on folder_file: an old row at the new name is dropped first.
-UNTIED = ("manual_identity", "file_cache", "keep_choice", "update_keep", "disc_checksum")
+UNTIED = ("manual_identity", "file_cache", "keep_choice", "update_keep")
 # Rows that stay under the path they were written with: the files themselves (moved by
 # `_rename_rows`), the journal (a record), and where renamed or moved files came from (kept
 # apart).
@@ -722,7 +722,6 @@ def carry_over(
         "DELETE FROM folder_file WHERE folder_label = ? AND rel_path = ?",
         (label, new),
     )
-    conn.execute("DELETE FROM disc_checksum WHERE folder_label = ? AND rel_path = ?", (label, new))
     conn.execute(
         "INSERT INTO folder_file (folder_label, rel_path, size, mtime_ns, kind) "
         "VALUES (?, ?, ?, ?, ?)",
@@ -761,10 +760,9 @@ def _drop_output(conn, label: str, output: str, original: str) -> None:
             f"UPDATE {table} SET rel_path = ? WHERE folder_label = ? AND rel_path = ?",
             (original, label, output),
         )
-    for table in ("manual_identity", "disc_checksum"):
-        conn.execute(
-            f"DELETE FROM {table} WHERE folder_label = ? AND rel_path = ?", (label, output)
-        )
+    conn.execute(
+        "DELETE FROM manual_identity WHERE folder_label = ? AND rel_path = ?", (label, output)
+    )
     conn.execute("DELETE FROM folder_file WHERE folder_label = ? AND rel_path = ?", (label, output))
 
 
@@ -845,17 +843,17 @@ def _wrapped_members(m: Move) -> list[tuple]:
 
 
 def _settle(
-    conn, kind: str, label: str, op_id: int, m: Move, moved, warning: str = "", disc=None
+    conn, kind: str, label: str, op_id: int, m: Move, moved, warning: str = "", listed=None
 ) -> None:
-    """The step is done: record it and update where the table finds the files. `disc`: the
-    disc checksums of a Wii U output (wiiu.DiscDigests), recorded for it."""
+    """The step is done: record it and update where the table finds the files. `listed`: a
+    Wii U output's row of the Wii U list (wiiu.ListEntry), added to it."""
     members = _wrapped_members(m) if m.action == CONVERT else []
     with _transaction(conn):
-        _record_done(conn, kind, label, op_id, m, moved, members, warning, disc)
+        _record_done(conn, kind, label, op_id, m, moved, members, warning, listed)
 
 
 def _record_done(
-    conn, kind: str, label: str, op_id: int, m: Move, moved, members, warning: str = "", disc=None
+    conn, kind: str, label: str, op_id: int, m: Move, moved, members, warning: str = "", listed=None
 ) -> None:
     """`_settle` inside the caller's transaction."""
     _set_state(conn, op_id, DONE, moved=moved, warning=warning)
@@ -867,11 +865,34 @@ def _record_done(
         )
     elif m.action == CONVERT:
         carry_over(conn, label, m.rel_path, m.paired_rel, moved, members, m.recipe in SAME_BYTES)
-        if disc is not None:
+        if listed is not None:
             # What identifies the .wua: igir cannot read it, and its own bytes are no dump's.
+            # A disc converted again replaces its row.
+            disc = listed.disc
             conn.execute(
-                "INSERT OR REPLACE INTO disc_checksum VALUES (?, ?, ?, ?, ?, ?)",
-                (label, m.paired_rel, disc.size, disc.crc32, disc.md5, disc.sha1),
+                "INSERT OR REPLACE INTO wiiu_list (folder_sha1, disc_size, disc_crc32, "
+                "disc_md5, disc_sha1, wua_size, wua_sha1) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    listed.folder_sha1,
+                    disc.size,
+                    disc.crc32,
+                    disc.md5,
+                    disc.sha1,
+                    listed.wua_size,
+                    listed.wua_sha1,
+                ),
+            )
+            # Its own SHA-1, as a scan's file cache holds it: the scan does not read it again.
+            conn.execute(
+                "INSERT OR REPLACE INTO file_cache VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    label,
+                    m.paired_rel,
+                    wiiu.WUA_SHA1_STEP,
+                    moved.st_size,
+                    moved.st_mtime_ns,
+                    json.dumps(listed.wua_sha1),
+                ),
             )
         if m.recipe == conversion.RECIPE_DECRYPT:
             # The output is the decrypted image: only "trimmed" still holds for it.
@@ -1109,7 +1130,7 @@ def _run(config, conn, run_id: int, label: str, plan: list[Move], convert, worke
                     m,
                     moved and moved.stat,
                     moved.warning if moved else "",
-                    moved.disc if moved else None,
+                    moved.listed if moved else None,
                 )
                 finished.append(m)
                 if moved and moved.warning:

@@ -1,7 +1,8 @@
-"""Wii U discs converted to Cemu's .wua in the app, and the .wua identified by the disc
-checksums recorded at conversion (igir cannot read either format). Discs are built by the test
-with random keys; ZArchive is the real tool where installed (the image), else a stand-in that
-packs into a zip and unpacks it."""
+"""Wii U discs converted to Cemu's .wua in the app, each conversion adding a row to the Wii U
+list, and a .wua identified through that list (igir cannot read either format): by its own
+checksum, else by the folder checksum of the game it holds. Discs are built by the test with
+random keys; ZArchive is the real tool where installed (the image), else a stand-in that packs
+into a zip and unpacks it."""
 
 import hashlib
 import os
@@ -41,6 +42,7 @@ from tests.wiiu_disc import WiiUDisc, build, to_wux
 HAS_ZARCHIVE = shutil.which("zarchive") is not None
 SYSTEM = "Nintendo - Wii U"
 KEY_BYTES = 16
+SHA1_BYTES = 20
 # The disc layout (no paths in it): the shipped defaults.
 CONFIG = load_settings({}).wiiu
 # Packs a folder into a new zip (refusing an existing file, as ZArchive does), or unpacks one.
@@ -164,12 +166,36 @@ def connect(settings: Settings) -> sqlite3.Connection:
     return db.open_database(settings)
 
 
-def recorded(settings: Settings) -> dict[str, tuple]:
+def wiiu_list(settings: Settings) -> list[tuple]:
+    """The Wii U list's rows: folder checksum, disc size, CRC32, MD5, SHA-1, .wua size, SHA-1."""
     with connect(settings) as conn:
-        return {
-            r[0]: tuple(r[1:])
-            for r in conn.execute("SELECT rel_path, size, crc32, md5, sha1 FROM disc_checksum")
-        }
+        return [
+            tuple(r)
+            for r in conn.execute(
+                "SELECT folder_sha1, disc_size, disc_crc32, disc_md5, disc_sha1, wua_size, "
+                "wua_sha1 FROM wiiu_list ORDER BY folder_sha1"
+            )
+        ]
+
+
+def folder_checksum(files: dict[str, bytes]) -> str:
+    """The folder checksum worked out by hand: each file in sorted path order, as its path, a
+    NUL, its size in decimal, a NUL, its bytes; one SHA-1 over all of it."""
+    digest = hashlib.sha1()
+    for path in sorted(files):
+        digest.update(f"{path}\0{len(files[path])}\0".encode() + files[path])
+    return digest.hexdigest()
+
+
+def list_row(disc: WiiUDisc, wua: Path) -> tuple:
+    """The row a conversion of `disc` into `wua` adds to the Wii U list."""
+    data = wua.read_bytes()
+    return (
+        folder_checksum(disc.files),
+        *digests_of(disc.image),
+        len(data),
+        hashlib.sha1(data).hexdigest(),
+    )
 
 
 def digests_of(image: bytes) -> tuple:
@@ -296,7 +322,19 @@ def test_a_zipped_disc_becomes_a_wua_and_the_zip_comes_back_on_restore(wiiu_set,
     title = f"{disc.title_id}_v{disc.version}"
     files = unpacked(settings, wua, tmp_path / "out")
     assert files == {f"{title}/{path}": data for path, data in disc.files.items()}
-    assert recorded(settings) == {"Game (USA).wua": digests_of(disc.image)}
+    # One row in the Wii U list: the disc, the folder checksum of the decrypted title folder,
+    # the .wua.
+    read = wiiu.read_tree(tmp_path / "out" / title, settings.hashing.chunk_bytes, lambda: None)
+    assert read.checksum == folder_checksum(disc.files)
+    row = list_row(disc, wua)
+    assert wiiu_list(settings) == [row]
+    # The .wua's own SHA-1 is in the scan's file cache already: a scan does not read it.
+    with connect(settings) as conn:
+        cached = conn.execute(
+            "SELECT size, mtime_ns, value FROM file_cache WHERE rel_path = ? AND step = ?",
+            ("Game (USA).wua", wiiu.WUA_SHA1_STEP),
+        ).fetchone()
+    assert tuple(cached) == (wua.stat().st_size, wua.stat().st_mtime_ns, f'"{row[-1]}"')
     rows = conversion_rows(client)
     assert rows["Game (USA).wua"]["status"] == conversion.DONE and "Game (USA).zip" not in rows
 
@@ -305,7 +343,12 @@ def test_a_zipped_disc_becomes_a_wua_and_the_zip_comes_back_on_restore(wiiu_set,
     assert back.status_code == HTTPStatus.ACCEPTED, back.json()
     assert finished(client, "wiiu", "run")["message"] == "1 file restored"
     assert (folder / "Game (USA).zip").read_bytes() == original and not wua.exists()
-    assert recorded(settings) == {}
+    # The list belongs to the app: restoring the original leaves it alone.
+    assert wiiu_list(settings) == [row]
+    # Converted again: its row is replaced, not added again.
+    checked(client)
+    assert convert(client)["message"] == "1 file converted"
+    assert wiiu_list(settings) == [list_row(disc, wua)]
 
 
 def test_a_damaged_disc_fails_and_leaves_its_original(wiiu_set, disc):
@@ -325,7 +368,7 @@ def test_a_damaged_disc_fails_and_leaves_its_original(wiiu_set, disc):
     assert sorted(p.name for p in folder.iterdir()) == ["Game (USA).zip", "keys"]
     assert (folder / "Game (USA).zip").read_bytes() == original
     assert not (settings.paths.roms_root / "discarded" / "wiiu").exists()
-    assert recorded(settings) == {}
+    assert wiiu_list(settings) == []
     # It is offered for discarded/ with what cannot be converted.
     listed = client.get("/api/folders/wiiu/conversion").json()
     assert listed["cannot_convert"] == ["Game (USA).zip"]
@@ -371,13 +414,13 @@ def test_the_real_zarchive_packs_the_same_folder_into_the_same_file(make_setting
     assert tool._tree(tmp_path / "back") == tool._tree(trees[0])
 
 
-# Identifying a .wua by its recorded disc ---------------------------------------------
+# Identifying a .wua through the Wii U list ----------------------------------------------
 
 
 @pytest.fixture
 def recorded_set(settings, roms_root):
-    """A Wii U set of .wua files (junk bytes: never read), two with a recorded disc, one
-    listed in the DAT; Hasheous on."""
+    """A Wii U set of .wua files (junk bytes: no game inside), two in the Wii U list by their
+    own checksum, one of those listed in the DAT; Hasheous on."""
     folder = roms_root / "wiiu"
     folder.mkdir()
     for name in ("Known.wua", "Unknown.wua", "Outside.wua"):
@@ -394,13 +437,20 @@ def recorded_set(settings, roms_root):
     known, other = os.urandom(len(SYSTEM)), os.urandom(len(SYSTEM) + 1)
     registry.add_upload(conn, "wiiu", dat_of({"Game (USA)": known}), "wiiu.dat")
     for rel, image in (("Known.wua", known), ("Unknown.wua", other)):
+        data = (folder / rel).read_bytes()
         conn.execute(
-            "INSERT INTO disc_checksum VALUES ('wiiu', ?, ?, ?, ?, ?)", (rel, *digests_of(image))
+            "INSERT INTO wiiu_list VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                os.urandom(SHA1_BYTES).hex(),
+                *digests_of(image),
+                len(data),
+                hashlib.sha1(data).hexdigest(),
+            ),
         )
     return store, registry, conn, digests_of(other)
 
 
-def test_a_scan_identifies_a_wua_by_its_recorded_disc_without_igir(settings, recorded_set):
+def test_a_scan_identifies_a_wua_by_its_listed_disc_without_igir(settings, recorded_set):
     store, registry, conn, other = recorded_set
 
     def igir(*args, **kwargs):
@@ -416,7 +466,7 @@ def test_a_scan_identifies_a_wua_by_its_recorded_disc_without_igir(settings, rec
     assert [tuple(r) for r in identity] == [
         ("Known.wua", "Game (USA)", scanner.METHOD_CHECKSUM, dat_sha1)
     ]
-    # Hasheous is asked with the recorded disc, never the file's own bytes.
+    # Hasheous is asked with the listed disc, never the file's own checksum.
     size, crc32, md5, sha1 = other
     assert post.asked == [{"crc": crc32, "md5": md5, "sha1": sha1}]
     hashes = conn.execute(
@@ -426,9 +476,12 @@ def test_a_scan_identifies_a_wua_by_its_recorded_disc_without_igir(settings, rec
     reasons = {r["rel_path"]: r["hasheous"] for r in unmatched.rows(conn, "wiiu", True)}
     assert reasons["Outside.wua"] == {
         "status": hasheous.SKIPPED,
-        "detail": "no disc checksum recorded (converted outside the app)",
+        "detail": "not in the Wii U list (its disc was never converted here)",
     }
     assert reasons["Unknown.wua"]["status"] != hasheous.SKIPPED
+    # Outside.wua could not be unpacked to read its folder checksum: nothing is left of it.
+    folder = settings.paths.roms_root / "wiiu"
+    assert sorted(p.name for p in folder.iterdir()) == ["Known.wua", "Outside.wua", "Unknown.wua"]
 
 
 def test_a_wua_has_no_content_hash_of_its_own(settings, tmp_path):
@@ -439,10 +492,93 @@ def test_a_wua_has_no_content_hash_of_its_own(settings, tmp_path):
     assert hashing.content_hashes(settings, "wiiu", wua, recorded=disc) == [disc]
 
 
-# The record follows the file -----------------------------------------------------------
+# The list stays with the app -----------------------------------------------------------
 
 
-def test_the_record_follows_a_rename_and_a_move_to_discarded_and_back(wiiu_set, settings):
+def identities(settings: Settings) -> dict[str, str]:
+    with connect(settings) as conn:
+        return dict(conn.execute("SELECT rel_path, game_name FROM identity").fetchall())
+
+
+def converted_and_scanned(wiiu_set, disc: WiiUDisc) -> None:
+    """`disc` converted to "Game (USA).wua", its DAT uploaded, the set scanned."""
+    client, folder, settings = wiiu_set.client, wiiu_set.folder, wiiu_set.settings
+    store_common_key(settings, disc.common_key)
+    put_disc(folder, "Game (USA)", disc)
+    checked(client)
+    assert convert(client)["message"] == "1 file converted"
+    dat = dat_of({"Game (USA)": disc.image})
+    uploaded = client.post("/api/dats/wiiu/upload", files={"file": ("wiiu.dat", dat)})
+    assert uploaded.status_code == HTTPStatus.OK, uploaded.json()
+    assert scan(client)["status"] == "done"
+    assert identities(settings) == {"Game (USA).wua": "Game (USA)"}
+
+
+def test_a_wua_is_identified_again_after_its_set_is_removed_and_added_back(wiiu_set, disc):
+    client, settings = wiiu_set.client, wiiu_set.settings
+    converted_and_scanned(wiiu_set, disc)
+    row = wiiu_list(settings)
+    assert client.delete("/api/folders/wiiu").status_code == HTTPStatus.NO_CONTENT
+    assert wiiu_list(settings) == row
+    body = {"platform": "wiiu", "mount": "roms", "path": "wiiu", "label": "wiiu"}
+    assert client.post("/api/folders", json=body).status_code == HTTPStatus.CREATED
+    done = scan(client)
+    assert (done["status"], done["message"]) == ("done", "1 of 1 ROM files identified")
+    assert identities(settings) == {"Game (USA).wua": "Game (USA)"}
+    assert wiiu_set.igir == []
+
+
+def test_a_wua_made_elsewhere_is_identified_by_its_folder_checksum(
+    wiiu_set, disc, tmp_path, monkeypatch
+):
+    client, folder, settings = wiiu_set.client, wiiu_set.folder, wiiu_set.settings
+    converted_and_scanned(wiiu_set, disc)
+    # Packed again with an update folder and a hidden folder beside the game, as another
+    # tool may: other bytes, the same game folder.
+    wua = folder / "Game (USA).wua"
+    out = tmp_path / "elsewhere"
+    unpacked(settings, wua, out)
+    (out / "0005000e10abc000_v16" / "content").mkdir(parents=True)
+    (out / "0005000e10abc000_v16" / "content" / "patch.bin").write_bytes(b"update")
+    (out / ".hidden").mkdir()
+    (out / ".hidden" / "note.txt").write_bytes(b"not a title")
+    wua.unlink()
+    subprocess.run([settings.zarchive.binary, str(out), str(wua)], check=True, capture_output=True)
+    own = hashlib.sha1(wua.read_bytes()).hexdigest()
+    assert own not in {r[-1] for r in wiiu_list(settings)}
+    runs = []
+
+    def counted(*args):
+        runs.append(args)
+        return original(*args)
+
+    original = wiiu.run_zarchive
+    monkeypatch.setattr(wiiu, "run_zarchive", counted)
+    for _ in range(len(("unpacked", "cached"))):
+        done = scan(client)
+        assert (done["status"], done["message"]) == ("done", "1 of 1 ROM files identified")
+        assert identities(settings) == {"Game (USA).wua": "Game (USA)"}
+        # Unpacked once, into a work folder deleted right after; the next scan reads the cache.
+        assert len(runs) == 1
+        assert sorted(p.name for p in folder.iterdir()) == ["Game (USA).wua", "keys"]
+    # A .wua the list knows nothing of stays unmatched.
+    stranger = build(settings.wiiu)
+    (tmp_path / "stranger" / "0005000010def000_v0").mkdir(parents=True)
+    for path, data in stranger.files.items():
+        (tmp_path / "stranger" / "0005000010def000_v0" / path).parent.mkdir(
+            parents=True, exist_ok=True
+        )
+        (tmp_path / "stranger" / "0005000010def000_v0" / path).write_bytes(data)
+    subprocess.run(
+        [settings.zarchive.binary, str(tmp_path / "stranger"), str(folder / "Other.wua")],
+        check=True,
+        capture_output=True,
+    )
+    assert scan(client)["status"] == "done"
+    assert identities(settings) == {"Game (USA).wua": "Game (USA)"}
+
+
+def test_a_renamed_discarded_and_restored_wua_is_still_identified(wiiu_set, settings):
     client, folder = wiiu_set.client, wiiu_set.folder
     usa = build(settings.wiiu)
     # One common key opens every disc.
@@ -456,40 +592,41 @@ def test_the_record_follows_a_rename_and_a_move_to_discarded_and_back(wiiu_set, 
     uploaded = client.post("/api/dats/wiiu/upload", files={"file": ("wiiu.dat", dat)})
     assert uploaded.status_code == HTTPStatus.OK, uploaded.json()
     assert scan(client)["status"] == "done"
+    assert identities(settings) == {"game-us.wua": "Game (USA)", "game-eu.wua": "Game (Europe)"}
+    rows = wiiu_list(settings)
+    assert len(rows) == len(("usa", "europe"))
 
-    def identities() -> dict[str, str]:
-        with connect(settings) as conn:
-            return dict(conn.execute("SELECT rel_path, game_name FROM identity").fetchall())
-
-    assert identities() == {"game-us.wua": "Game (USA)", "game-eu.wua": "Game (Europe)"}
-
-    # Renamed to its DAT name (Europe waits: 1G1R proposes it for discarded/): the record
-    # goes with the file.
+    # Renamed to its DAT name (Europe waits: 1G1R proposes it for discarded/): the list is
+    # left alone, and still identifies it.
     client.put("/api/settings/rename-mode", json={"mode": "recommended"})
     preview = client.post("/api/folders/wiiu/rename/preview", json={}).json()
     started = client.post("/api/folders/wiiu/rename", json={"token": preview["token"]})
     assert started.status_code == HTTPStatus.ACCEPTED, started.json()
     assert finished(client, "wiiu", "run")["message"] == "1 file renamed"
-    assert recorded(settings) == {
-        "Game (USA).wua": digests_of(usa.image),
-        "game-eu.wua": digests_of(europe.image),
-    }
+    assert wiiu_list(settings) == rows
     assert scan(client)["status"] == "done"
-    assert identities() == {"Game (USA).wua": "Game (USA)", "game-eu.wua": "Game (Europe)"}
+    assert identities(settings) == {
+        "Game (USA).wua": "Game (USA)",
+        "game-eu.wua": "Game (Europe)",
+    }
 
-    # 1G1R keeps the USA disc: Europe goes to discarded/ with its record, and comes back.
+    # 1G1R keeps the USA disc: Europe goes to discarded/ and comes back.
     preview = client.post("/api/folders/wiiu/apply/preview", json={}).json()
     assert [m["rel_path"] for m in preview["moves"]] == ["game-eu.wua"]
     client.post("/api/folders/wiiu/apply", json={"token": preview["token"]})
     assert finished(client, "wiiu", "run")["status"] == "done"
     assert not (folder / "game-eu.wua").exists()
-    assert "game-eu.wua" in recorded(settings)
+    assert wiiu_list(settings) == rows
     reasons = {r["id"]: r for r in client.get("/api/folders/wiiu/discarded").json()["reasons"]}
     [gone] = reasons["1g1r"]["files"]
     assert gone["rel_path"] == "game-eu.wua"
     client.post("/api/folders/wiiu/restore", json={"operation_ids": [gone["operation_id"]]})
     assert finished(client, "wiiu", "run")["message"] == "1 file restored"
     assert (folder / "game-eu.wua").is_file()
+    assert wiiu_list(settings) == rows
     assert scan(client)["status"] == "done"
-    assert identities() == {"Game (USA).wua": "Game (USA)", "game-eu.wua": "Game (Europe)"}
+    assert identities(settings) == {
+        "Game (USA).wua": "Game (USA)",
+        "game-eu.wua": "Game (Europe)",
+    }
     assert wiiu_set.igir == []
