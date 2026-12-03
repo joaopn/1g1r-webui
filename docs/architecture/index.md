@@ -98,4 +98,4 @@ Every setting a user can change, and its default: [Settings](../user-guide/setti
 
 **Runs are journaled.** Every file operation is recorded in the database before it happens, so a crash or restart can finish or roll back cleanly (see [Discarded and undo](discarded-and-undo.md)).
 
-**Concurrency.** Scans run in parallel up to a limit set in Advanced. Conversions run one at a time across sets (each checks free space assuming no other conversion is writing), with parallel workers inside a run. Other runs (apply, restore, moves to `discarded/`) run one per set.
+**Concurrency.** Scans run in parallel up to a limit set in Advanced. Conversions run one at a time across sets, with parallel workers inside a run; there is no free-space check, and a full disk stops the run. Other runs (apply, restore, moves to `discarded/`) run one per set.

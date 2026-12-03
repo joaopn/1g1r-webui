@@ -7,6 +7,7 @@ changed after review. Each step is written to the journal as 'started' and commi
 the file is touched; start-up recovery settles any step a restart cut off.
 """
 
+import errno
 import hashlib
 import json
 import os
@@ -145,12 +146,11 @@ class Move:
     # Restore only: the conversion this original belongs to. Its output is removed only
     # when every one of its originals came back.
     back_for: int | None = None
-    # Convert only: how (conversion.RECIPE_*), chdman's mode for a disc, an archive's members
-    # as listed (name, size, CRC32) for a disc unpacked from it, and the bytes it needs free.
+    # Convert only: how (conversion.RECIPE_*), chdman's mode for a disc, and an archive's
+    # members as listed (name, size, CRC32) for a disc unpacked from it.
     recipe: str | None = None
     disc_mode: str | None = None
     inner: tuple = ()
-    space: int | None = None
     # Byteswap only: the word length whose bytes are reversed, and the ROM's name in the
     # output zip (None: the output is the bare ROM).
     word_bytes: int | None = None
@@ -296,7 +296,6 @@ def plan_conversions(
                     for m in row.members
                     if row.recipe == conversion.RECIPE_ARCHIVE_DISC
                 ),
-                space=_conversion_space(row, sources, member),
                 word_bytes=row.word_bytes,
                 output_member=row.output_member,
                 card_image=row.card_image,
@@ -315,27 +314,6 @@ def plan_conversions(
             else:
                 plan.append(Move(*common, None, *sized, action=DELETE, follows=True))
     return plan
-
-
-def _conversion_space(row: conversion.ConversionRow, sources, member) -> int:
-    """Bytes the conversion needs free: the output (at most its data's size), and for a
-    disc the tracks extracted back for the check (plus, from an archive, the unpacked copy)."""
-    total = sum(s["size"] for s in sources)
-    if row.recipe in (conversion.RECIPE_NSP, conversion.RECIPE_WIIU) and row.output_bytes:
-        return row.output_bytes
-    if row.recipe in (conversion.RECIPE_UNWRAP, conversion.RECIPE_BYTESWAP) and member:
-        return member["size"]
-    if row.recipe == conversion.RECIPE_DECRYPT and member:
-        # The unpacked copy and the output.
-        return member["size"] + member["size"]
-    if row.recipe in (conversion.RECIPE_ARCHIVE_DISC, conversion.RECIPE_REPACK):
-        # The unpacked copy and the output (a disc: then the output and the tracks extracted
-        # back; a zip: at most the unpacked size).
-        unpacked = sum(m.get("size") or 0 for m in row.members)
-        return unpacked + unpacked
-    if row.recipe == conversion.RECIPE_DISC:
-        return total + total
-    return total
 
 
 def plan_unmatched(
@@ -609,12 +587,6 @@ def _roots(m: Move, kind: str, folder: Path, discarded: Path) -> tuple[Path, Pat
     return folder, folder
 
 
-def _space_needed(m: Move) -> int:
-    if m.space is not None:
-        return m.space
-    return m.member_size if m.member is not None else m.size
-
-
 def preflight(
     plan: list[Move], folder_root: Path, discarded_root: Path, kind: str = APPLY
 ) -> list[tuple[str, str]]:
@@ -644,11 +616,6 @@ def preflight(
         claimed.add(m.destination)
         if m.action == CONVERT and m.member is not None and not m.member_crc32:
             problems.append((m.rel_path, f"the scan listed no CRC32 for {m.member}"))
-    needed = sum(_space_needed(m) for m in plan if m.action == CONVERT)
-    if needed and folder_root.is_dir():
-        free = shutil.disk_usage(folder_root).free
-        if free < needed:
-            problems.append(("", f"the outputs need {needed} bytes; {folder_root} has {free} free"))
     return problems
 
 
@@ -972,19 +939,46 @@ def _prune_left(m: Move) -> None:
         directory = directory.parent
 
 
+# How a run stopped by a full disk begins its message.
+DISK_FULL = "the disk is full (no space left on device)"
+
+
+def _no_space(exc: BaseException) -> bool:
+    """The step failed because the disk is full: ENOSPC on an OSError in the exception's
+    chain, or (from a tool that only prints) the C library's text for it in a message."""
+    text = os.strerror(errno.ENOSPC).lower()
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, OSError) and current.errno == errno.ENOSPC:
+            return True
+        if text in str(current).lower():
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
 def _files(n: int) -> str:
     return f"{n} {'file' if n == 1 else 'files'}"
 
 
 def _summary(
-    kind: str, plan: list[Move], finished: list[Move], failed: int, left: int = 0, warned: int = 0
+    kind: str,
+    plan: list[Move],
+    finished: list[Move],
+    failed: int,
+    left: int = 0,
+    warned: int = 0,
+    full: bool = False,
 ) -> str:
     """What the run did (the steps in `finished`), how many conversions came with a warning,
-    then how many files failed; a stopped conversion says so first, with the files it `left`
-    as they were."""
+    then how many files failed; a stopped conversion says so first (and that the disk was
+    `full`), with the files it `left` as they were."""
     converted = sum(1 for m in finished if m.action == CONVERT)
-    if left:
-        done = f"stopped: {_files(converted)} converted, {left} not converted"
+    if left or full:
+        done = f"{_files(converted)} converted, {left} not converted"
+        done = f"stopped: {DISK_FULL}; {done}" if full else f"stopped: {done}"
         return f"{done}; {failed} failed" if failed else done
     if plan and all(m.action == RENAME and m.reason == SCOPE_ORGANIZE for m in plan):
         moved = _files(len(finished))
@@ -1026,7 +1020,8 @@ def run(
 
     Once `stop` is set, no file starts; a conversion under way is cut off and its output
     deleted (its original stays), and a file already converted finishes its steps (maintainer,
-    2026-10-21: "Done rom work is kept, in-flight has its generated files deleted")."""
+    2026-10-21: "Done rom work is kept, in-flight has its generated files deleted"). A
+    conversion that fails because the disk is full stops the run the same way."""
     try:
         _run(config, conn, run_id, label, plan, convert, workers, stop)
     except Exception as exc:  # a background run must never stay 'running'
@@ -1065,14 +1060,17 @@ def _run(config, conn, run_id: int, label: str, plan: list[Move], convert, worke
     failed = 0  # units (files) that failed
     warned = 0  # conversions done with a warning
     stopped = False  # an unexpected error: nothing new starts
-    left = 0  # files the user's stop left unconverted (not started, or cut off)
+    left = 0  # files a stop left unconverted (not started, or cut off)
+    full = False  # a conversion found the disk full: the run stops
+    if stop is None:
+        stop = threading.Event()
     # Restore: conversions with an original that did not come back keep their output.
     not_back: set[int] = set()
 
     def carry_unit(unit: list[Move]) -> None:
         nonlocal stopped, left
         with lock:
-            if stop is not None and stop.is_set():
+            if stop.is_set():
                 left += sum(1 for m in unit if m.action == CONVERT)
                 return
             if stopped:
@@ -1090,7 +1088,7 @@ def _run(config, conn, run_id: int, label: str, plan: list[Move], convert, worke
                 )
 
     def carry_steps(unit: list[Move]) -> None:
-        nonlocal failed, left, warned
+        nonlocal failed, left, warned, full
         converting = None  # the convert step the following steps finish
         for m in unit:
             with lock:
@@ -1108,8 +1106,8 @@ def _run(config, conn, run_id: int, label: str, plan: list[Move], convert, worke
                 ):
                     moved = _carry_out(config, convert, m)
             except stopping.Stopped:
-                # Cut off by the user's stop: its output is deleted, its original untouched,
-                # so the step never happened and leaves no row.
+                # Cut off by a stop (the user's, or a full disk): its output is deleted, its
+                # original untouched, so the step never happened and leaves no row.
                 with lock:
                     conn.execute("DELETE FROM operation WHERE id = ?", (op_id,))
                     left += 1
@@ -1120,6 +1118,9 @@ def _run(config, conn, run_id: int, label: str, plan: list[Move], convert, worke
                     failed += 1
                     if m.back_for is not None:
                         not_back.add(m.back_for)
+                    if m.action == CONVERT and _no_space(exc):
+                        full = True
+                        stop.set()
                 return
             with lock:
                 _settle(
@@ -1151,7 +1152,7 @@ def _run(config, conn, run_id: int, label: str, plan: list[Move], convert, worke
         conn,
         run_id,
         FAILED if failed else DONE,
-        _summary(kind, plan, finished, failed, left, warned),
+        _summary(kind, plan, finished, failed, left, warned, full),
     )
 
 

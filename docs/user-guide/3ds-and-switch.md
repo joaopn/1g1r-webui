@@ -26,7 +26,7 @@ A Wii U set holds Redump's discs as they download: each disc a zipped `.wux` (or
 | Game keys: From the `keys/` subfolder | whether the set has `keys/`, how many disc keys it holds, and Export as keys.txt: one keys.txt made from them |
 | Game keys: From an uploaded keys.txt | optional Upload, Cemu's list of disc keys: a disc without a key file in `keys/` uses the key that opens it |
 
-**Convert** unzips the disc to a work folder, takes the whole disc's checksums (about a minute for a small disc, longer for bigger games), decrypts it with the disc key and the common key (every file is checked against the hashes the disc carries), packs it as `.wua`, then reads the `.wua` back and compares. It needs free space for the unzipped disc, the decrypted game, the `.wua` and its read-back at once.
+**Convert** unzips the disc to a work folder, takes the whole disc's checksums (about a minute for a small disc, longer for bigger games), decrypts it with the disc key and the common key (every file is checked against the hashes the disc carries), packs it as `.wua`, then reads the `.wua` back and compares. While it works, the disc takes room for the unzipped disc, the decrypted game, the `.wua` and its read-back; each copy is deleted as soon as it is no longer needed. If the disk fills up, the run stops: finished discs are kept, and the disc in progress is cleaned up, its original untouched.
 
 It is one-way: a `.wua` cannot be turned back into the disc. The original zip goes to `discarded/<set>/originals/` and is restored with one click (unless delete originals is on).
 

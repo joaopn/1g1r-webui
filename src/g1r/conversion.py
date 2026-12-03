@@ -113,9 +113,6 @@ class ConversionRow:
     output_member: str | None = None
     # Decrypt: the card image format (settings.card_images), whose hashes prove the output.
     card_image: str | None = None
-    # The free space it needs (the free-space check): an NSP's size, read from the package;
-    # a Wii U disc's estimate (its work files and the .wua).
-    output_bytes: int | None = None
     # A Wii U disc: the set's platform, whose disc keys folder the converter reads the key from
     # (never the key itself).
     platform: str | None = None
@@ -436,14 +433,13 @@ def _disc(settings, label, row, recipe, source, profile, target, delete_original
 
 def _make_nsp(settings, label, row, root: Path | None, delete_originals) -> None:
     """An NSZ: its NCAs written as an NSP beside it. Read from the folder when it is there
-    (the NSP's size; a package holding several titles is flagged)."""
+    (an unreadable package, or one holding several titles, is flagged)."""
     if root is not None:
         try:
-            members = _package_plan(root / row.rel_path, row.size, settings)
+            _package_plan(root / row.rel_path, row.size, settings)
         except switch_package.PackageError as exc:
             row.status, row.note = FLAGGED, str(exc)
             return
-        row.output_bytes = sum(m.out_size for m in members)
     row.status, row.recipe = MAKE_NSP, RECIPE_NSP
     row.output = str(PurePosixPath(row.rel_path).with_suffix(f".{switch_package.NSP}"))
     row.verify = "every NCA read back from the NSP hashes to its content ID (its name)"
@@ -518,11 +514,6 @@ def _make_wua(settings, label, platform, row, root: Path | None, wux, delete_ori
         )
         return
     config = settings.wiiu
-    image = member["size"] if member else row.size
-    game = int(image * config.game_size_factor)
-    archive = int(image * config.archive_size_factor)
-    # The unzipped .wux (from a zip), the decrypted game, the .wua, the game read back from it.
-    row.output_bytes = (image if member else 0) + game + archive + game
     row.status, row.recipe, row.platform = MAKE_WUA, RECIPE_WIIU, platform
     row.source_member = member
     row.output = str(PurePosixPath(row.rel_path).parent / f"{stem}.{config.archive_extension}")

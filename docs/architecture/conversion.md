@@ -66,9 +66,10 @@ The decryptor is the app's own Python (no external tool). Keys are never logged 
 
 ## Runs
 
-- A conversion runs a set's files on several workers ("Parallel conversions" in Advanced). Each worker takes one ROM through the whole pipeline. Only one set converts at a time: other sets wait their turn, because each run checks free space for itself.
+- A conversion runs a set's files on several workers ("Parallel conversions" in Advanced). Each worker takes one ROM through the whole pipeline. Only one set converts at a time: other sets wait their turn.
+- There is no free-space check before a run. A conversion that fails with "no space left on device" stops the run, as Stop does: no new file starts, files in progress have their outputs deleted, and the run's message starts "stopped: the disk is full".
 - Unpacked temporary data is deleted as soon as it is no longer needed.
-- A run doesn't stop at the first failure. It goes through every file and lists the ones that failed.
+- A run doesn't stop at the first failure (except a full disk). It goes through every file and lists the ones that failed.
 - **Stop** (Home card or the run panel): finished files are kept, and files in progress have their outputs deleted.
 - Originals go to `discarded/<label>/originals/`, and restoring one restores the whole conversion. A per-set option (off by default) deletes the originals instead.
 

@@ -752,11 +752,6 @@ class WiiUConfig(_Strict):
     archive_extension: str
     # The one folder at the root of a .wua: "<title ID>_v<version>" ({title_id}, {version}).
     title_folder: str
-    # The free space a conversion reserves, from the .wux's size: the decrypted game (read
-    # back from the .wua once more for the check) and the .wua, each at most about this
-    # factor of it; plus the unzipped .wux when it comes in a zip.
-    game_size_factor: float = Field(gt=0)
-    archive_size_factor: float = Field(gt=0)
 
 
 class TitleIdConfig(_Strict):

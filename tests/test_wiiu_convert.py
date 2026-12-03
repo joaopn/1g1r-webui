@@ -244,10 +244,6 @@ def test_a_zipped_or_bare_disc_with_its_key_file_is_proposed(wiiu_set, disc):
     assert zipped["note"].startswith("unzipped to a work folder, decrypted with the disc key")
     assert bare["note"] == "decrypted with the disc key and the common key, packed as Cemu's .wua"
     assert zipped["originals_to"].endswith("discarded/wiiu/originals/Game (USA).zip")
-    # The free space reserved: the unzipped .wux, the game, the .wua and the game read back.
-    wux_size = bare["size"]
-    assert zipped["output_bytes"] == wux_size * len(("wux", "game", "wua", "back"))
-    assert bare["output_bytes"] == wux_size * len(("game", "wua", "back"))
     # The keys never leave the server.
     page = client.get("/api/folders/wiiu/conversion").text.lower()
     assert disc.disc_key.hex() not in page and disc.common_key.hex() not in page

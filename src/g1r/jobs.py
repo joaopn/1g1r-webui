@@ -3,9 +3,9 @@
 Scans of different folders run side by side, as many as the library's limit allows (read
 again whenever a scan waits, so a new limit applies at once); queued scans start in order.
 Runs that change files run apart from them, so none waits behind a long scan. Conversion runs
-go one at a time across folders (each one's free-space check holds while it runs); a
-conversion run converts several files at a time, as many as the library's limit allows when it
-starts. Every other run starts at once, one per folder. Each job opens its own connection.
+go one at a time across folders (the heavy disk and CPU work); a conversion run converts
+several files at a time, as many as the library's limit allows when it starts. Every other run
+starts at once, one per folder. Each job opens its own connection.
 Starting a job goes through one lock, so a scan and a run can never both start on a folder.
 """
 

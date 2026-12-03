@@ -1,4 +1,6 @@
+import errno
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -497,6 +499,67 @@ def test_a_stopped_run_keeps_converted_files_and_deletes_the_one_under_way(make_
     states = conn.execute("SELECT rel_path, action, state FROM operation ORDER BY id").fetchall()
     # b was cut off: nothing of it is left to restore or to recover.
     assert [tuple(r) for r in states] == [("a.nes", "convert", "done"), ("a.nes", "delete", "done")]
+
+
+def _three_with_a_failing_second(make_settings, tmp_path, error: Exception):
+    """Runs a, b, c (one at a time) where converting b raises `error`; the run and folder."""
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    plan = _conversion_plan(folder, ["a", "b", "c"])
+    conn, run_id = _conversion_run(tmp_path, plan)
+    wrap = Converter(make_settings())
+
+    def convert(m):
+        if m.rel_path == "b.nes":
+            raise error
+        return wrap(m)
+
+    journal.run(CONFIG, conn, run_id, "f", plan, convert)
+    return journal.progress(conn, run_id), folder
+
+
+def _full_disk_stopped(run, folder, error: str) -> None:
+    assert (run["status"], run["message"]) == (
+        "failed",
+        f"stopped: {journal.DISK_FULL}; 1 file converted, 1 not converted; 1 failed",
+    )
+    assert [(f["rel_path"], f["error"]) for f in run["failed"]] == [("b.nes", error)]
+    assert (folder / "a.zip").exists() and not (folder / "a.nes").exists()
+    assert (folder / "b.nes").exists() and not (folder / "b.zip").exists()
+    # c never started.
+    assert (folder / "c.nes").read_bytes() == b"c" and not (folder / "c.zip").exists()
+
+
+def test_a_full_disk_stops_the_run(make_settings, tmp_path):
+    """The errno of an OSError the failure was raised from says the disk is full."""
+    error = moves.MoveError("b.zip could not be written")
+    error.__cause__ = OSError(errno.ENOSPC, "write failed")
+    run, folder = _three_with_a_failing_second(make_settings, tmp_path, error)
+    _full_disk_stopped(run, folder, "b.zip could not be written")
+
+
+def test_a_tool_saying_the_disk_is_full_stops_the_run(make_settings, tmp_path):
+    """A tool's message with the C library's text for a full disk, and no errno."""
+    message = f"chdman exited with 1: Error writing: {os.strerror(errno.ENOSPC)}"
+    run, folder = _three_with_a_failing_second(make_settings, tmp_path, moves.MoveError(message))
+    _full_disk_stopped(run, folder, message)
+
+
+def test_another_os_error_does_not_stop_the_run(make_settings, tmp_path):
+    error = OSError(errno.EACCES, os.strerror(errno.EACCES))
+    run, folder = _three_with_a_failing_second(make_settings, tmp_path, error)
+    assert (run["status"], run["message"]) == ("failed", "2 files converted; 1 failed")
+    assert (folder / "c.zip").exists() and not (folder / "c.nes").exists()
+
+
+def test_preflight_does_not_refuse_outputs_larger_than_the_free_space(tmp_path, monkeypatch):
+    """Free space is never guessed before a run: only a full disk during it stops it."""
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    plan = _conversion_plan(folder, ["a"])
+    tiny = type(shutil.disk_usage(tmp_path))(total=1, used=1, free=0)
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: tiny)
+    assert journal.preflight(plan, folder, tmp_path / "discarded") == []
 
 
 def test_stop_through_the_api(setup, roms_root, monkeypatch):  # noqa: F811
