@@ -5,7 +5,19 @@ import { queryClient } from "@/lib/queries";
 import type { KeyStatus } from "@/lib/types";
 import { ConsoleKeys } from "./ConsoleKeys";
 
-function renderKeys(status: KeyStatus, after: KeyStatus) {
+const NONE: KeyStatus = {
+  boot9: false,
+  seeddb: null,
+  prod_keys: null,
+  wiiu_common_key: false,
+  wiiu_keys: null,
+};
+
+function renderKeys(
+  status: KeyStatus,
+  after: KeyStatus,
+  { label = "3ds", kinds = ["boot9", "seeddb"], discKeys = false } = {},
+) {
   const calls: { url: string; init?: RequestInit }[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     calls.push({ url, init });
@@ -15,17 +27,14 @@ function renderKeys(status: KeyStatus, after: KeyStatus) {
   queryClient.clear();
   render(
     <QueryClientProvider client={queryClient}>
-      <ConsoleKeys label="3ds" />
+      <ConsoleKeys label={label} kinds={kinds} discKeys={discKeys} />
     </QueryClientProvider>,
   );
   return calls;
 }
 
 test("says what is missing and uploads boot9 from a file", async () => {
-  const calls = renderKeys(
-    { boot9: false, seeddb: null, prod_keys: null },
-    { boot9: true, seeddb: null, prod_keys: null },
-  );
+  const calls = renderKeys({ ...NONE, boot9: false }, { ...NONE, boot9: true });
   expect(await screen.findByText(/· missing/)).toBeInTheDocument();
   expect(screen.getByText(/· not added/)).toBeInTheDocument();
   const file = new File([new Uint8Array(4)], "boot9.bin");
@@ -37,10 +46,7 @@ test("says what is missing and uploads boot9 from a file", async () => {
 });
 
 test("stored keys show the seed count and can be removed", async () => {
-  const calls = renderKeys(
-    { boot9: true, seeddb: 1861, prod_keys: null },
-    { boot9: true, seeddb: null, prod_keys: null },
-  );
+  const calls = renderKeys({ ...NONE, boot9: true, seeddb: 1861 }, { ...NONE, boot9: true });
   expect(await screen.findByText(/1,861 seeds/)).toBeInTheDocument();
   const removes = screen.getAllByRole("button", { name: "Remove" });
   await userEvent.click(removes[1]);
@@ -48,4 +54,20 @@ test("stored keys show the seed count and can be removed", async () => {
     true,
   );
   expect(await screen.findByText(/· not added/)).toBeInTheDocument();
+});
+
+test("a Wii U set offers its two keys and its disc keys as keys.txt, never a 3DS key", async () => {
+  const calls = renderKeys(
+    { ...NONE, wiiu_keys: 2 },
+    { ...NONE, wiiu_common_key: true, wiiu_keys: 2 },
+    { label: "wiiu", kinds: ["wiiu_common_key", "wiiu_keys"], discKeys: true },
+  );
+  expect(await screen.findByText(/2 keys/)).toBeInTheDocument();
+  expect(screen.queryByText("boot9")).not.toBeInTheDocument();
+  const link = screen.getByRole("link", { name: "Download keys.txt" });
+  expect(link.getAttribute("href")).toBe("/api/folders/wiiu/wiiu-keys.txt");
+  const file = new File([new Uint8Array(16)], "common.bin");
+  await userEvent.upload(screen.getByLabelText("Wii U common key file"), file);
+  expect(calls.some((c) => c.url.endsWith("/keys/wiiu_common_key"))).toBe(true);
+  expect(await screen.findByText(/· added/)).toBeInTheDocument();
 });

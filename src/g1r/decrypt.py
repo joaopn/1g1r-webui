@@ -22,7 +22,7 @@ from pyctr.crypto.engine import BOOT9_PROT_HASH
 from pyctr.type.cci import CCIReader
 from pyctr.type.ncch import NCCHReader, NCCHSection, NCCHSeedError
 
-from g1r import cards, nca, stopping
+from g1r import cards, disc_keys, nca, stopping
 from g1r.config import NcsdConfig, Settings
 from g1r.private_files import write_private
 
@@ -30,7 +30,10 @@ BOOT9 = "boot9"
 SEEDDB = "seeddb"
 # Switch: prod.keys, read by g1r.nca (the Updates tab of a Switch set).
 PROD_KEYS = "prod_keys"
-KEY_FILES = (BOOT9, SEEDDB, PROD_KEYS)
+# Wii U (`wiiu_keys`): the common key, and Cemu's keys.txt of disc keys.
+WIIU_COMMON_KEY = "wiiu_common_key"
+WIIU_KEYS = "wiiu_keys"
+KEY_FILES = (BOOT9, SEEDDB, PROD_KEYS, WIIU_COMMON_KEY, WIIU_KEYS)
 
 
 class DecryptError(Exception):
@@ -59,6 +62,10 @@ def key_files(settings: Settings) -> list[list]:
 def _path(settings: Settings, kind: str) -> Path:
     if kind == PROD_KEYS:
         return nca.keys_path(settings)
+    if kind == WIIU_COMMON_KEY:
+        return keys_dir(settings) / settings.wiiu_keys.common_key_file
+    if kind == WIIU_KEYS:
+        return keys_dir(settings) / settings.wiiu_keys.keys_txt_file
     config = settings.decryption
     return keys_dir(settings) / (config.boot9_file if kind == BOOT9 else config.seeddb_file)
 
@@ -103,6 +110,19 @@ def seed_ids(settings: Settings) -> set[str] | None:
     }
 
 
+def wiiu_keys(settings: Settings) -> list[bytes]:
+    """The disc keys of the stored keys.txt (none without one, or when it is unreadable)."""
+    path = _path(settings, WIIU_KEYS)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    try:
+        return disc_keys.parse_keys_txt(text, settings.wiiu_keys)
+    except disc_keys.KeyTextError:
+        return []
+
+
 def _write_private(settings: Settings, path: Path, data: bytes) -> None:
     write_private(path, data, settings.decryption.file_mode)
 
@@ -132,6 +152,20 @@ def store_key(settings: Settings, kind: str, data: bytes) -> None:
         except nca.KeysError as exc:
             raise KeyFileError(str(exc)) from exc
         _write_private(settings, _path(settings, PROD_KEYS), data)
+    elif kind == WIIU_COMMON_KEY:
+        try:
+            key = disc_keys.read_common_key(data, settings.wiiu_keys)
+        except disc_keys.KeyTextError as exc:
+            raise KeyFileError(str(exc)) from exc
+        _write_private(settings, _path(settings, WIIU_COMMON_KEY), key)
+    elif kind == WIIU_KEYS:
+        try:
+            disc_keys.parse_keys_txt(data.decode("utf-8"), settings.wiiu_keys)
+        except UnicodeDecodeError as exc:
+            raise KeyFileError("this is not a text file") from exc
+        except disc_keys.KeyTextError as exc:
+            raise KeyFileError(str(exc)) from exc
+        _write_private(settings, _path(settings, WIIU_KEYS), data)
     else:
         raise KeyFileError(f"unknown key file {kind!r}")
 
@@ -152,6 +186,9 @@ def key_status(settings: Settings) -> dict:
         SEEDDB: count,
         # The key generations prod.keys holds key area keys for, or None without it.
         PROD_KEYS: len(switch.key_area) if switch else None,
+        WIIU_COMMON_KEY: _path(settings, WIIU_COMMON_KEY).is_file(),
+        # The disc keys keys.txt holds, or None without it.
+        WIIU_KEYS: len(wiiu_keys(settings)) if _path(settings, WIIU_KEYS).is_file() else None,
     }
 
 

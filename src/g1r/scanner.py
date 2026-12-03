@@ -196,6 +196,9 @@ def inventory(
     files = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+        if Path(dirpath) == root and profile.disc_keys_dir in dirnames:
+            # The set's disc keys (Wii U): not ROMs, never listed or counted.
+            dirnames.remove(profile.disc_keys_dir)
         for name in sorted(filenames):
             path = Path(dirpath) / name
             stat = path.stat()

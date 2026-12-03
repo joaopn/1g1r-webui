@@ -184,6 +184,11 @@ class PlatformProfile(_Strict):
     aliases: list[str] = Field(default_factory=list)
     # Encrypted card images can be decrypted with keys the user adds (3DS: `decryption`).
     decrypts: bool = False
+    # The console keys (kinds of `decrypt.KEY_FILES`) its Conversion page offers to add.
+    console_keys: list[str] = Field(default_factory=list)
+    # A subfolder of the set holding each disc's key (Wii U: `wiiu_keys`), or None. Its
+    # files are not ROMs: the scan leaves the folder out.
+    disc_keys_dir: str | None = None
     # A card image header the scan reads (a key of `card_images`), or None.
     card_image: str | None = None
     # Arcade: each archive is a romset (many chip ROMs, one game), never split or unpacked.
@@ -640,6 +645,25 @@ class DecryptionConfig(_Strict):
     output_suffix: str
 
 
+class WiiuKeysConfig(_Strict):
+    # A key's length: the common key, a disc key, a keys.txt line (in hex).
+    key_bytes: int = Field(gt=0)
+    # The common key, stored in decryption.keys_dir, and the SHA-256 it must have.
+    common_key_file: str
+    common_key_sha256: str
+    # Cemu's keys.txt (disc keys), stored in decryption.keys_dir as uploaded.
+    keys_txt_file: str
+    # Starts a comment in a keys.txt line.
+    comment: str
+    # A disc key file in the set's disc_keys_dir: "<disc>.<key_extension>".
+    key_extension: str
+    # The download of a set's disc keys: its file name, first line, and the line per disc
+    # ({key}: hex, {name}: the disc).
+    export_file: str
+    export_header: str
+    export_line: str
+
+
 class CsoConfig(_Strict):
     magic: str
     # struct formats: the header (magic, header size, image size, block size, version,
@@ -888,6 +912,7 @@ class Settings(_Strict):
     card_images: dict[str, NcsdConfig] = Field(default_factory=dict)
     cso: CsoConfig | None = None
     decryption: DecryptionConfig
+    wiiu_keys: WiiuKeysConfig
     title_ids: TitleIdConfig | None = None
     nca: NcaConfig
     switch_package: SwitchPackageConfig

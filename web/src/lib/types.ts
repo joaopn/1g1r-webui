@@ -10,12 +10,22 @@ export type Platform = {
   default_target: string;
   /** Encrypted images can be decrypted with console keys the user adds (3DS). */
   decrypts: boolean;
+  /** The console keys its Conversion page offers to add. */
+  console_keys: string[];
+  /** Its sets keep each disc's key in a subfolder (downloadable as keys.txt). */
+  disc_keys: boolean;
 };
 
-/** Which console keys are stored (never the keys): boot9 there, and seeddb's seed count. */
-/** Stored console keys: boot9 and seeddb (3DS), and prod.keys (Switch: the key generations
- * it holds). */
-export type KeyStatus = { boot9: boolean; seeddb: number | null; prod_keys: number | null };
+/** Which console keys are stored (never the keys): boot9 there, and seeddb's seed count.
+ * Stored console keys: boot9 and seeddb (3DS), prod.keys (Switch: the key generations it
+ * holds), the Wii U common key, and keys.txt (Wii U: the disc keys it holds). */
+export type KeyStatus = {
+  boot9: boolean;
+  seeddb: number | null;
+  prod_keys: number | null;
+  wiiu_common_key: boolean;
+  wiiu_keys: number | null;
+};
 
 export type Ranking = {
   criteria: string[];

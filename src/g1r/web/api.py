@@ -13,6 +13,7 @@ from typing import Annotated
 
 import yaml
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from g1r import (
@@ -20,6 +21,7 @@ from g1r import (
     conversion,
     dashboard,
     decrypt,
+    disc_keys,
     discarded,
     filecache,
     grouping,
@@ -544,6 +546,10 @@ def build_router(
                     "targets": p.targets,
                     "default_target": p.default_target,
                     "decrypts": p.decrypts,
+                    # The console keys its Conversion page offers to add.
+                    "console_keys": p.console_keys,
+                    # Its sets keep each disc's key in a subfolder (offered as keys.txt).
+                    "disc_keys": p.disc_keys_dir is not None,
                 }
                 for pid, p in platforms.items()
             },
@@ -2360,5 +2366,20 @@ def build_router(
         except decrypt.KeyFileError as exc:
             raise not_found(str(exc)) from exc
         return decrypt.key_status(settings)
+
+    @router.get("/folders/{label}/wiiu-keys.txt")
+    def wiiu_keys_txt(label: str):
+        """The disc keys in the set's keys folder, as Cemu's keys.txt (the user's own files,
+        given back to them)."""
+        folder = folder_or_404(label)
+        if settings.platforms.profiles[folder.platform].disc_keys_dir is None:
+            raise not_found(f"{label} keeps no disc keys")
+        found = disc_keys.set_keys(settings, folder.platform, folder_root(folder))
+        return PlainTextResponse(
+            disc_keys.export_text(settings, found),
+            headers={
+                "Content-Disposition": (f'attachment; filename="{settings.wiiu_keys.export_file}"')
+            },
+        )
 
     return router

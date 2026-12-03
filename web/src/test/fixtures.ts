@@ -124,6 +124,8 @@ export const META: Meta = {
       targets: ["zip", "plain"],
       default_target: "zip",
       decrypts: false,
+      console_keys: [],
+      disc_keys: false,
     },
     gb: {
       name: "Game Boy",
@@ -134,6 +136,8 @@ export const META: Meta = {
       targets: ["zip", "plain"],
       default_target: "zip",
       decrypts: false,
+      console_keys: [],
+      disc_keys: false,
     },
   },
   targets: {

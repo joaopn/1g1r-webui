@@ -180,7 +180,6 @@ folders:
     atarijaguarcd: Atari Jaguar CD
     jaguarcd: Atari Jaguar CD
     ps3: PlayStation 3
-    wiiu: Wii U
 
 # Filenames that are never touched or counted as ROMs (glob patterns, case-insensitive).
 # This is each folder's starting list; its Ignored tab edits the folder's copy in library.yaml.
@@ -221,6 +220,7 @@ platforms:
     - ps2
     - psp
     - wii
+    - wiiu
     - dc
     - neo-geo-cd
     - psx
@@ -237,8 +237,10 @@ platforms:
 
   # Archive formats a ROM may be wrapped in.
   archive_extensions: [zip, 7z]
-  # Disc image formats that are a container of their own (what a disc target produces).
-  disc_formats: [chd, rvz]
+  # Disc image formats that are a container of their own (what a disc target produces),
+  # each holding a whole disc: Wii U .wux (a compressed disc image) and .wua (Cemu's
+  # archive of the disc's title) too.
+  disc_formats: [chd, rvz, wua, wux]
   # Switch packages, each a container of its own: NSP is the target; NSZ (compressed NCAs)
   # is converted to it (switch_package.py). XCI and XCZ (game card dumps) are not supported
   # (maintainer, 2026-10-24: "a mostly dead format").
@@ -269,6 +271,10 @@ platforms:
       label: CHD (compressed disc image)
       description: One lossless compressed file per disc, made with chdman. Read by DuckStation, Beetle, Flycast, PCSX2 and PPSSPP.
       produces: chd
+    wua:
+      label: WUA (Cemu)
+      description: Cemu's compressed archive of a Wii U title, one file per game.
+      produces: wua
 
   # Per platform: display name, its icon (a short label and the kind of device), the
   # No-Intro DAT name, the ROM file extensions, the allowed targets and the default target.
@@ -429,6 +435,8 @@ platforms:
       card_image: ncsd
       # Encrypted images are decrypted with your own keys (`decryption`).
       decrypts: true
+      # The console keys its Conversion page offers to add (`decryption`).
+      console_keys: [boot9, seeddb]
     nds:
       name: Nintendo DS
       short: "NDS"
@@ -651,6 +659,22 @@ platforms:
       rom_extensions: [rvz, iso, wbfs]
       targets: [rvz]
       default_target: rvz
+    wiiu:
+      name: Wii U
+      short: "WiiU"
+      kind: console
+      aliases: ["nintendo wii u", "wii u"]
+      dat_name: Nintendo - Wii U
+      dat_family: redump
+      redump_system: wiiu
+      # Redump's discs come as .wux (zipped), each disc's key in the set's keys/ folder.
+      rom_extensions: [wua, wux]
+      targets: [wua]
+      default_target: wua
+      # The set's subfolder holding each disc's key (`wiiu_keys`): left out of every listing.
+      disc_keys_dir: keys
+      # The console keys its Conversion page offers to add (`wiiu_keys`).
+      console_keys: [wiiu_common_key, wiiu_keys]
     ps2:
       name: PlayStation 2
       short: "PS2"
@@ -1232,6 +1256,22 @@ decryption:
   # Octal: only the app's user may read the stored keys.
   file_mode: 0600
   output_suffix: " (Decrypted)"
+
+# Wii U keys. The common key is your own (added on a Wii U set's Conversion page, kept in
+# decryption.keys_dir, checked against its SHA-256); so is keys.txt, Cemu's list of disc
+# keys (one key in hex per line, `#` starts a comment). Each disc's own key sits in the set's
+# disc_keys_dir as "<disc>.key" (key_bytes raw bytes), or zipped alone as "<disc>.zip".
+wiiu_keys:
+  key_bytes: 16
+  common_key_file: wiiu_common_key.bin
+  common_key_sha256: 3b4011e584ae694f59f49df13aa5f471a4230ff7c2c7078361b7d624b8eeaa9b
+  keys_txt_file: wiiu_keys.txt
+  comment: "#"
+  key_extension: key
+  # The set's disc keys as a keys.txt download: the first line, then one line per disc.
+  export_file: keys.txt
+  export_header: "# Wii U disc keys (Cemu keys.txt), from the set's keys folder"
+  export_line: "{key}  # {name}"
 
 # Switch content archives (NCA), read with the user's own prod.keys (added on a Switch set's
 # Updates tab, kept in decryption.keys_dir): the content metadata of an NSP/NSZ without a

@@ -68,7 +68,13 @@ export function FolderConversionPage() {
         onMove={setAside.move}
       />
 
-      {meta.data.platforms[f.platform]?.decrypts ? <ConsoleKeys label={label} /> : null}
+      {meta.data.platforms[f.platform]?.console_keys.length ? (
+        <ConsoleKeys
+          label={label}
+          kinds={meta.data.platforms[f.platform].console_keys}
+          discKeys={meta.data.platforms[f.platform].disc_keys}
+        />
+      ) : null}
 
       {counts && counts.all > 0 ? (
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">

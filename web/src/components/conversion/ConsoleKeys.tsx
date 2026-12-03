@@ -10,7 +10,7 @@ import type { KeyStatus } from "@/lib/types";
 
 const errorText = (err: unknown) => (err instanceof ApiError ? err.message : String(err));
 
-type Kind = "boot9" | "seeddb" | "prod_keys";
+type Kind = "boot9" | "seeddb" | "prod_keys" | "wiiu_common_key" | "wiiu_keys";
 
 /** One key file: whether it is there, and add / replace / remove buttons. */
 export function KeyRow({
@@ -98,42 +98,107 @@ export function KeyRow({
   );
 }
 
-/** The console keys 3DS decryption needs, added here and kept in the app's data folder. */
-export function ConsoleKeys({ label }: { label: string }) {
+/** Each console key a Conversion page may offer: its row, from the stored status. */
+const ROWS: Record<
+  string,
+  (status: KeyStatus) => {
+    kind: Kind;
+    title: string;
+    help: string;
+    present: boolean;
+    detail: string;
+    accept?: string;
+  }
+> = {
+  boot9: (data) => ({
+    kind: "boot9",
+    title: "boot9",
+    help: "boot9.bin or boot9_prot.bin: needed to decrypt anything.",
+    present: data.boot9,
+    detail: data.boot9 ? "added" : "missing",
+  }),
+  seeddb: (data) => ({
+    kind: "seeddb",
+    title: "seeddb",
+    help: "seeddb.bin: only for titles encrypted with a seed (digital releases).",
+    present: data.seeddb !== null,
+    detail:
+      data.seeddb === null
+        ? "not added"
+        : `${formatCount(data.seeddb)} ${data.seeddb === 1 ? "seed" : "seeds"}`,
+  }),
+  wiiu_common_key: (data) => ({
+    kind: "wiiu_common_key",
+    title: "Wii U common key",
+    help: "The key as 16 bytes, or as 32 hex characters in a text file.",
+    present: data.wiiu_common_key,
+    detail: data.wiiu_common_key ? "added" : "missing",
+    accept: ".bin,.key,.txt",
+  }),
+  wiiu_keys: (data) => ({
+    kind: "wiiu_keys",
+    title: "keys.txt",
+    help: "Cemu's keys.txt: one disc key per line.",
+    present: data.wiiu_keys !== null,
+    detail:
+      data.wiiu_keys === null
+        ? "not added"
+        : `${formatCount(data.wiiu_keys)} ${data.wiiu_keys === 1 ? "key" : "keys"}`,
+    accept: ".txt",
+  }),
+};
+
+/** What the keys are for, by the first key the platform offers. */
+const INTROS: Record<string, string> = {
+  boot9:
+    "Encrypted card images are decrypted with keys dumped from your own 3DS (GodMode9). They are kept in the app's data folder, shared by every 3DS folder, and never sent anywhere.",
+  wiiu_common_key:
+    "Wii U discs are decrypted with the common key and each disc's own key, from the set's keys folder or keys.txt. Keys added here stay in the app's data folder, shared by every Wii U folder, and are never sent anywhere.",
+};
+
+/** The console keys a platform's conversion needs (`kinds`, from the platform's meta), added
+ * here and kept in the app's data folder. `discKeys`: the set keeps each disc's key in a
+ * subfolder, offered as one keys.txt download. */
+export function ConsoleKeys({
+  label,
+  kinds,
+  discKeys = false,
+}: {
+  label: string;
+  kinds: string[];
+  discKeys?: boolean;
+}) {
   const status = useConsoleKeys();
   const data = status.data;
+  const intro = kinds.length > 0 ? INTROS[kinds[0]] : undefined;
   return (
     <section className="rounded-lg border border-border bg-card px-4 py-3">
       <h2 className="flex items-center gap-2 font-semibold">
         <KeyRound className="size-4" aria-hidden="true" />
         Console keys
       </h2>
-      <p className="mt-1 text-muted-foreground text-sm">
-        Encrypted card images are decrypted with keys dumped from your own 3DS (GodMode9). They are
-        kept in the app's data folder, shared by every 3DS folder, and never sent anywhere.
-      </p>
+      {intro ? <p className="mt-1 text-muted-foreground text-sm">{intro}</p> : null}
+      {discKeys ? (
+        <p className="mt-1 text-sm">
+          <a
+            href={`/api/folders/${encodeURIComponent(label)}/wiiu-keys.txt`}
+            download="keys.txt"
+            className="underline underline-offset-2"
+          >
+            Download keys.txt
+          </a>{" "}
+          <span className="text-muted-foreground">
+            · the disc keys in this folder's keys subfolder
+          </span>
+        </p>
+      ) : null}
       {data ? (
         <ul className="mt-2 divide-y divide-border">
-          <KeyRow
-            kind="boot9"
-            title="boot9"
-            help="boot9.bin or boot9_prot.bin: needed to decrypt anything."
-            present={data.boot9}
-            detail={data.boot9 ? "added" : "missing"}
-            label={label}
-          />
-          <KeyRow
-            kind="seeddb"
-            title="seeddb"
-            help="seeddb.bin: only for titles encrypted with a seed (digital releases)."
-            present={data.seeddb !== null}
-            detail={
-              data.seeddb === null
-                ? "not added"
-                : `${formatCount(data.seeddb)} ${data.seeddb === 1 ? "seed" : "seeds"}`
-            }
-            label={label}
-          />
+          {kinds
+            .filter((kind) => kind in ROWS)
+            .map((kind) => (
+              <KeyRow key={kind} {...ROWS[kind](data)} label={label} />
+            ))}
         </ul>
       ) : null}
     </section>

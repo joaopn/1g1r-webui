@@ -315,6 +315,10 @@ def test_missing_keys_are_reported(make_settings, tmp_path):
         )
 
 
+# What the key status says of the Wii U keys while none are stored.
+NO_WIIU_KEYS = {"wiiu_common_key": False, "wiiu_keys": None}
+
+
 def boot9_like(protected: bytes) -> bytes:
     """A full-size dump whose protected half is `protected`."""
     return b"\0" * len(protected) + protected
@@ -322,7 +326,12 @@ def boot9_like(protected: bytes) -> bytes:
 
 def test_keys_are_added_checked_and_removed_from_the_web_ui(n3ds, keys_root, monkeypatch):
     client, _ = n3ds
-    assert client.get("/api/keys").json() == {"boot9": False, "seeddb": None, "prod_keys": None}
+    assert client.get("/api/keys").json() == {
+        "boot9": False,
+        "seeddb": None,
+        "prod_keys": None,
+        **NO_WIIU_KEYS,
+    }
     # Not a retail boot9: refused, nothing stored.
     bad = client.post("/api/keys/boot9", files={"file": ("boot9.bin", b"\1" * 65536)})
     assert bad.status_code == 400 and "not a retail 3DS boot9" in bad.json()["detail"]
@@ -333,7 +342,7 @@ def test_keys_are_added_checked_and_removed_from_the_web_ui(n3ds, keys_root, mon
     protected = b"\2" * 32768
     monkeypatch.setattr(decrypt, "BOOT9_PROT_HASH", hashlib.sha256(protected).hexdigest())
     ok = client.post("/api/keys/boot9", files={"file": ("boot9.bin", boot9_like(protected))})
-    assert ok.json() == {"boot9": True, "seeddb": None, "prod_keys": None}
+    assert ok.json() == {"boot9": True, "seeddb": None, "prod_keys": None, **NO_WIIU_KEYS}
     stored = keys_root / "boot9_prot.bin"
     assert stored.read_bytes() == protected and stored.stat().st_mode & 0o777 == 0o600
     seeddb = (2).to_bytes(4, "little") + b"\0" * 12 + b"\3" * 64
@@ -341,6 +350,7 @@ def test_keys_are_added_checked_and_removed_from_the_web_ui(n3ds, keys_root, mon
         "boot9": True,
         "seeddb": 2,
         "prod_keys": None,
+        **NO_WIIU_KEYS,
     }
     junk = client.post("/api/keys/seeddb", files={"file": ("seeddb.bin", seeddb[:-1])})
     assert junk.status_code == 400 and "not a seeddb" in junk.json()["detail"]
@@ -348,10 +358,12 @@ def test_keys_are_added_checked_and_removed_from_the_web_ui(n3ds, keys_root, mon
         "boot9": True,
         "seeddb": None,
         "prod_keys": None,
+        **NO_WIIU_KEYS,
     }
     assert client.delete("/api/keys/boot9").json() == {
         "boot9": False,
         "seeddb": None,
         "prod_keys": None,
+        **NO_WIIU_KEYS,
     }
     assert client.delete("/api/keys/other").status_code == 404
