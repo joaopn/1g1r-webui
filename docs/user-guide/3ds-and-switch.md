@@ -23,8 +23,8 @@ A Wii U set holds Redump's discs as they download: each disc a zipped `.wux` (or
 | | |
 |---|---|
 | Wii U common key | needed; added once, as 16 bytes or 32 hex characters, and checked |
-| Game keys: Keys subfolder | whether the set has `keys/`, how many disc keys it holds, and Download keys.txt: a keys.txt made from them |
-| Game keys: keys.txt | optional, Cemu's list of disc keys: a disc without a key file uses the key that opens it |
+| Game keys: From the `keys/` subfolder | whether the set has `keys/`, how many disc keys it holds, and Export as keys.txt: one keys.txt made from them |
+| Game keys: From an uploaded keys.txt | optional Upload, Cemu's list of disc keys: a disc without a key file in `keys/` uses the key that opens it |
 
 **Convert** unzips the disc to a work folder, takes the whole disc's checksums (about a minute for a small disc, longer for bigger games), decrypts it with the disc key and the common key (every file is checked against the hashes the disc carries), packs it as `.wua`, then reads the `.wua` back and compares. It needs free space for the unzipped disc, the decrypted game, the `.wua` and its read-back at once.
 

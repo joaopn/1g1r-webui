@@ -71,7 +71,7 @@ test("stored keys show the seed count and can be removed", async () => {
   expect(await screen.findByText(/· not added/)).toBeInTheDocument();
 });
 
-test("a Wii U set offers its two keys and its disc keys as keys.txt, never a 3DS key", async () => {
+test("a Wii U set offers its two keys and exports its disc keys as keys.txt, never a 3DS key", async () => {
   const calls = renderKeys(
     { ...NONE, wiiu_keys: 2 },
     { ...NONE, wiiu_common_key: true, wiiu_keys: 2 },
@@ -80,10 +80,11 @@ test("a Wii U set offers its two keys and its disc keys as keys.txt, never a 3DS
   expect(await screen.findByText(/2 keys/)).toBeInTheDocument();
   expect(screen.queryByText("boot9")).not.toBeInTheDocument();
   expect(screen.getByTestId("keys-folder")).toHaveTextContent(
-    "Keys subfolder keys/ · 516 disc keys found · Download keys.txt",
+    "From the keys/ subfolder · 516 disc keys found",
   );
-  const link = screen.getByRole("link", { name: "Download keys.txt" });
+  const link = screen.getByRole("link", { name: "Export as keys.txt" });
   expect(link.getAttribute("href")).toBe("/api/folders/wiiu/wiiu-keys.txt");
+  expect(link.getAttribute("download")).toBe("keys.txt");
   const file = new File([new Uint8Array(16)], "common.bin");
   await userEvent.upload(screen.getByLabelText("Wii U common key file"), file);
   expect(calls.some((c) => c.url.endsWith("/keys/wiiu_common_key"))).toBe(true);
@@ -137,13 +138,24 @@ test("a Wii U set lists its keys subfolder and keys.txt under Game keys, one lin
   // The heading comes first, then the subfolder line, then keys.txt.
   expect(heading.compareDocumentPosition(lines[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(within(lines[0]).getByTestId("keys-folder")).toHaveTextContent(
-    "Keys subfolder keys/ · 516 disc keys found · Download keys.txt",
+    "From the keys/ subfolder · 516 disc keys found",
   );
-  expect(lines[1]).toHaveTextContent("keys.txt · not added · Cemu's format, one disc key per line");
+  // The export sits on the subfolder's line, right of its text.
+  const link = within(lines[0]).getByRole("link", { name: "Export as keys.txt" });
+  expect(link.getAttribute("href")).toBe("/api/folders/wiiu/wiiu-keys.txt");
+  expect(link.getAttribute("download")).toBe("keys.txt");
+  expect(lines[1]).toHaveTextContent("From an uploaded keys.txt · none uploaded (optional)");
+  // The format help is the line's hover text, not on the line.
+  expect(lines[1]).not.toHaveTextContent("one disc key per line");
+  expect(within(lines[1]).getByText(/From an uploaded keys\.txt/)).toHaveAttribute(
+    "title",
+    "Cemu's keys.txt format, one disc key per line. Only used for discs without a key file in keys/.",
+  );
   // The common key stays in the console keys above, outside the section.
   expect(within(section).queryByLabelText("Wii U common key file")).not.toBeInTheDocument();
   expect(screen.getByLabelText("Wii U common key file")).toBeInTheDocument();
-  await userEvent.click(within(lines[1]).getByRole("button", { name: "Add" }));
+  expect(within(lines[1]).queryByRole("button", { name: "Add" })).not.toBeInTheDocument();
+  await userEvent.click(within(lines[1]).getByRole("button", { name: "Upload" }));
   const file = new File(["0123456789abcdef0123456789abcdef"], "keys.txt");
   await userEvent.upload(within(lines[1]).getByLabelText("keys.txt file"), file);
   const sent = calls.find((c) => c.url.endsWith("/keys/wiiu_keys"));
@@ -152,14 +164,14 @@ test("a Wii U set lists its keys subfolder and keys.txt under Game keys, one lin
   expect(within(section).getByRole("button", { name: "Replace" })).toBeInTheDocument();
 });
 
-test("a set without its keys subfolder says how to make it, with no download", async () => {
+test("a set without its keys subfolder says how to make it, with no export", async () => {
   renderKeys(NONE, NONE, {
     label: "wiiu",
     kinds: ["wiiu_common_key", "wiiu_keys"],
     keysFolder: { name: "keys", present: false, keys: 0 },
   });
   expect(await screen.findByTestId("keys-folder")).toHaveTextContent(
-    "Keys subfolder keys/ · not found in this set: create it and put each disc's zipped key there, named like the disc",
+    "From the keys/ subfolder · folder not found: create it and put each disc's zipped key there, named like the disc",
   );
-  expect(screen.queryByRole("link", { name: "Download keys.txt" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Export as keys.txt" })).not.toBeInTheDocument();
 });
