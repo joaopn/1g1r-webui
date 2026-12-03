@@ -920,6 +920,10 @@ igir:
     extended: ["38", "48"]
     resets: ["", "0"]
     plain: "39"
+    # Lines matching one of these are not kept. igir asks npm for a newer version on each
+    # run and prints this notice; the igir pinned in the image cannot be updated from inside.
+    hidden_lines:
+      - "An update is available.*npm update igir"
 
 # Hashing a file's ROM data (lookups, duplicates, header and byte-order checks) reads it
 # this many bytes at a time, whatever the file's size.

@@ -368,6 +368,7 @@ class TerminalConfig(_Strict):
     extended: list[str]
     resets: list[str]
     plain: str
+    hidden_lines: list[str]
 
 
 class IgirConfig(_Strict):

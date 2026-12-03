@@ -8,6 +8,7 @@ import csv
 import fcntl
 import os
 import pty
+import re
 import select
 import shlex
 import struct
@@ -162,6 +163,7 @@ def _run(
     finally:
         os.close(slave)
     screen = Screen(config)
+    hidden = [re.compile(pattern) for pattern in config.hidden_lines]
     deadline = time.monotonic() + timeout
     shown: list[list[Segment]] | None = None
     try:
@@ -175,7 +177,11 @@ def _run(
             if not data:
                 break
             screen.feed(data)
-            if drawn is not None and screen.drawn and (lines := screen.lines()) != shown:
+            if (
+                drawn is not None
+                and screen.drawn
+                and (lines := kept_lines(screen, hidden)) != shown
+            ):
                 drawn(lines, False)
                 shown = lines
         returncode = process.wait(max(deadline - time.monotonic(), 0))
@@ -187,7 +193,20 @@ def _run(
             process.wait()
         os.close(master)
         if drawn is not None:
-            drawn(screen.lines(), True)
+            drawn(kept_lines(screen, hidden), True)
     if returncode is None:
         raise IgirError(f"could not run igir: timed out after {timeout:g} seconds")
-    return screen.text(), returncode
+    return ["".join(text for text, _ in line) for line in kept_lines(screen, hidden)], returncode
+
+
+def kept_lines(screen: Screen, hidden: list[re.Pattern[str]]) -> list[list[Segment]]:
+    """The screen's lines without those whose text matches one of `hidden`, and without
+    the blank lines that leaves at the end."""
+    out = [
+        line
+        for line in screen.lines()
+        if not any(pattern.search("".join(text for text, _ in line)) for pattern in hidden)
+    ]
+    while out and not out[-1]:
+        out.pop()
+    return out

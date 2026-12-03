@@ -264,6 +264,7 @@ def test_real_igir_report(env, roms_root):
     screen = text_of(run["output"])
     assert any("Scanning for ROMs" in line for line in screen)
     assert "Generating report" in screen[-1]
+    assert not any("An update is available" in line for line in screen)
     assert any("✓" in text and style == "green" for text, style in run["output"][-1])
 
 
