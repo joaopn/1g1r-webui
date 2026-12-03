@@ -258,23 +258,53 @@ def test_without_the_common_key_a_disc_is_flagged_and_can_be_set_aside(wiiu_set,
     put_disc(folder, "Game (USA)", disc)
     row = checked(client)["Game (USA).zip"]
     assert row["status"] == conversion.FLAGGED
-    assert row["note"] == "to convert it, add the Wii U common key under Console keys on this page"
+    assert row["note"] == (
+        "disc key found; to convert it, add the Wii U common key under Console keys on this page"
+    )
     listed = client.get("/api/folders/wiiu/conversion").json()
     assert listed["cannot_convert"] == ["Game (USA).zip"]
 
 
-def test_without_a_disc_key_a_disc_is_flagged(wiiu_set, disc):
+def test_without_a_keys_folder_a_disc_is_flagged(wiiu_set, disc):
     client, folder, settings = wiiu_set.client, wiiu_set.folder, wiiu_set.settings
     store_common_key(settings, disc.common_key)
     put_disc(folder, "Game (USA)", disc, key=False)
     row = checked(client)["Game (USA).zip"]
     assert row["status"] == conversion.FLAGGED
     assert row["note"] == (
-        "no disc key: add keys/Game (USA).key, or a keys.txt holding it under Console keys"
+        "no keys subfolder: create keys/ in this set and put each disc's zipped key from the "
+        "keys set there, named like the disc: keys/Game (USA).zip"
     )
     # Another disc's key in keys.txt does not open it.
     store_keys_txt(settings, os.urandom(KEY_BYTES))
     assert conversion_rows(client)["Game (USA).zip"]["status"] == conversion.FLAGGED
+
+
+def test_without_its_key_in_the_keys_folder_a_disc_is_flagged(wiiu_set, disc):
+    client, folder, settings = wiiu_set.client, wiiu_set.folder, wiiu_set.settings
+    store_common_key(settings, disc.common_key)
+    put_disc(folder, "Game (USA)", disc, key=False)
+    put_disc(folder, "Other (USA)", build(settings.wiiu))
+    row = checked(client)["Game (USA).zip"]
+    assert row["status"] == conversion.FLAGGED
+    assert row["note"] == (
+        "no disc key: put this disc's zipped key from the keys set in keys/ as "
+        "keys/Game (USA).zip (or keys/Game (USA).key), or add a keys.txt holding it under "
+        "Console keys"
+    )
+
+
+def test_without_the_disc_key_and_the_common_key_a_disc_says_both(wiiu_set, disc):
+    client, folder = wiiu_set.client, wiiu_set.folder
+    put_disc(folder, "Game (USA)", disc, key=False)
+    (folder / "keys").mkdir()
+    row = checked(client)["Game (USA).zip"]
+    assert row["status"] == conversion.FLAGGED
+    assert row["note"] == (
+        "no disc key: put this disc's zipped key from the keys set in keys/ as "
+        "keys/Game (USA).zip (or keys/Game (USA).key), or add a keys.txt holding it under "
+        "Console keys; also add the Wii U common key under Console keys on this page"
+    )
 
 
 def test_a_key_only_in_keys_txt_is_found_by_trying_it_once(wiiu_set, disc, monkeypatch):

@@ -491,28 +491,30 @@ def _wux_of(settings, target, kind: str, row, roms: list[dict]) -> dict | bool:
 
 
 def _make_wua(settings, label, platform, row, root: Path | None, wux, delete_originals) -> None:
-    """A Wii U disc: decrypted and packed as a .wua beside it, when the common key is stored
-    and its disc key found (a file in the set's keys folder, else a key of the keys.txt added
-    that opens the disc); else flagged with what is missing."""
+    """A Wii U disc: decrypted and packed as a .wua beside it, when its disc key is found (a
+    file in the set's keys folder, else a key of the keys.txt added that opens the disc) and
+    the common key is stored; else flagged with what is missing, the disc key looked for
+    first."""
     member = wux if isinstance(wux, dict) else None
     stem = PurePosixPath(row.rel_path).stem
     if root is None:
         row.status, row.note = FLAGGED, "the folder is not available to look for its disc key"
         return
-    if decrypt.wiiu_common_key(settings) is None:
-        row.status = FLAGGED
-        row.note = "to convert it, add the Wii U common key under Console keys on this page"
-        return
     found = _disc_key_found(settings, platform, root, row, member)
     if isinstance(found, str):
         row.status, row.note = FLAGGED, found
         return
+    common = decrypt.wiiu_common_key(settings) is not None
     if not found:
-        keys_dir = settings.platforms.profiles[platform].disc_keys_dir
+        row.status, row.note = FLAGGED, _missing_disc_key(settings, platform, root, stem)
+        if not common:
+            row.note += "; also add the Wii U common key under Console keys on this page"
+        return
+    if not common:
         row.status = FLAGGED
         row.note = (
-            f"no disc key: add {keys_dir}/{stem}.{settings.wiiu_keys.key_extension}, "
-            "or a keys.txt holding it under Console keys"
+            "disc key found; to convert it, add the Wii U common key under Console keys on "
+            "this page"
         )
         return
     config = settings.wiiu
@@ -532,6 +534,24 @@ def _make_wua(settings, label, platform, row, root: Path | None, wux, delete_ori
     if member:
         row.note = f"unzipped to a work folder, {row.note}"
     _originals(settings, label, row, delete_originals)
+
+
+def _missing_disc_key(settings, platform, root: Path, stem: str) -> str:
+    """What to do when a disc's key is not found: make the set's keys folder, or put the
+    disc's key in it."""
+    keys_dir = settings.platforms.profiles[platform].disc_keys_dir
+    folder = disc_keys.keys_folder(settings, platform, root)
+    zipped = f"{keys_dir}/{stem}{ZIP_SUFFIX}"
+    if folder is None or not folder.is_dir():
+        return (
+            f"no keys subfolder: create {keys_dir}/ in this set and put each disc's zipped key "
+            f"from the keys set there, named like the disc: {zipped}"
+        )
+    return (
+        f"no disc key: put this disc's zipped key from the keys set in {keys_dir}/ as {zipped} "
+        f"(or {keys_dir}/{stem}.{settings.wiiu_keys.key_extension}), or add a keys.txt holding "
+        "it under Console keys"
+    )
 
 
 def _disc_key_found(settings, platform, root: Path, row, member) -> bool | str:
