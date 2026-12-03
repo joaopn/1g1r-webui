@@ -677,6 +677,62 @@ class CsoConfig(_Strict):
     window_bits: int
 
 
+class WiiUConfig(_Strict):
+    wux_magic: str
+    wux_magic2: int
+    wux_header: str
+    wux_index_entry: str
+    sector_cache_bytes: int = Field(ge=0)
+    sector_bytes: int = Field(gt=0)
+    key_bytes: int = Field(gt=0)
+    aes_block_bytes: int = Field(gt=0)
+    partition_table_offset: int = Field(ge=0)
+    partition_table_bytes: int = Field(gt=0)
+    partition_table_magic: str
+    partition_table_header: str
+    partition_entries_offset: int = Field(ge=0)
+    partition_entry: str
+    partition_entry_bytes: int = Field(gt=0)
+    si_prefix: str
+    gm_prefix: str
+    si_folder_format: str
+    ticket_name: str
+    tmd_name: str
+    partition_magic: str
+    partition_header: str
+    h3_table_offset: int = Field(ge=0)
+    h3_table_entry: str
+    raw_chunk_bytes: int = Field(gt=0)
+    fst_magic: str
+    fst_header: str
+    fst_header_bytes: int = Field(gt=0)
+    fst_cluster_entry: str
+    fst_entry: str
+    fst_name_offset_bits: int = Field(gt=0)
+    fst_dir_flag: int = Field(gt=0)
+    fst_skip_flag: int = Field(gt=0)
+    ticket_key_offset: int = Field(ge=0)
+    ticket_title_id_offset: int = Field(ge=0)
+    title_id_bytes: int = Field(gt=0)
+    tmd_title_id: str
+    tmd_title_id_offset: int = Field(ge=0)
+    tmd_version_count: str
+    tmd_version_offset: int = Field(ge=0)
+    tmd_contents_offset: int = Field(ge=0)
+    tmd_content: str
+    tmd_content_bytes: int = Field(gt=0)
+    hashed_flag: int = Field(gt=0)
+    hashed_block_bytes: int = Field(gt=0)
+    hash_area_bytes: int = Field(gt=0)
+    hash_fanout: int = Field(gt=1)
+    hash_levels: int = Field(gt=0)
+    content_iv: str
+    read_chunk_bytes: int = Field(gt=0)
+    digest_chunk_bytes: int = Field(gt=0)
+    title_id_format: str
+    crc_format: str
+
+
 class TitleIdConfig(_Strict):
     digits: int = Field(gt=0)
     # Title IDs are hexadecimal; a ticket's rights ID has rights_id_digits.
@@ -916,6 +972,7 @@ class Settings(_Strict):
     title_ids: TitleIdConfig | None = None
     nca: NcaConfig
     switch_package: SwitchPackageConfig
+    wiiu: WiiUConfig
     names: NamesConfig
     statistics: StatisticsConfig
     grouping: GroupingConfig

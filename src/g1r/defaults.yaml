@@ -1383,6 +1383,93 @@ cso:
   plain_bit: 31
   window_bits: -15
 
+# Wii U discs (wiiu.py): a WUX image read like the full disc, and its game partition
+# decrypted into the folders Cemu reads (code/, content/, meta/). Layout as Cemu and JNUSLib
+# read it. Struct formats are little-endian for the WUX container, big-endian on the disc.
+wiiu:
+  # WUX: a header (magic, second magic, sector size, padding, disc size, flags, padding),
+  # then one u32 per disc sector naming its stored sector; the stored sectors start at the
+  # first sector-aligned offset after that table.
+  wux_magic: WUX0
+  wux_magic2: 0x1099d02e
+  wux_header: "<4sII4xQI4x"
+  wux_index_entry: "<I"
+  # Stored sectors used by more than one disc sector are kept in memory up to this size, so
+  # a WUX read from inside a zip never seeks backwards for them.
+  sector_cache_bytes: 268435456
+  # The disc's unit of partition offsets.
+  sector_bytes: 0x8000
+  key_bytes: 16
+  aes_block_bytes: 16
+  # The partition table, AES-CBC with the disc key and a zero IV: magic, then the partition
+  # count at 0x1C; entries from 0x800 (name, address count, start in sectors).
+  partition_table_offset: 0x18000
+  partition_table_bytes: 0x8000
+  partition_table_magic: cca6e67b
+  partition_table_header: ">4s24xI"
+  partition_entries_offset: 0x800
+  partition_entry: ">31sxI"
+  partition_entry_bytes: 0x80
+  # SI holds, per game partition, a folder named by that partition's table index (two hex
+  # digits) with its ticket and TMD; GM is the game.
+  si_prefix: SI
+  gm_prefix: GM
+  si_folder_format: 02x
+  ticket_name: title.tik
+  tmd_name: title.tmd
+  # Each partition starts with a plain header: magic, header size, H3 table size, H3 table
+  # entry count, file table size, file table sector. At h3_table_offset: one u32 offset per
+  # entry (from h3_table_offset): the first is where the hashes start, then one per content
+  # (by content index) where its H3 hashes start; the last ends at the table size.
+  partition_magic: cc93a4f5
+  partition_header: ">4sI4xIIII"
+  h3_table_offset: 0x40
+  h3_table_entry: ">I"
+  # SI files are read in chunks of this size from their cluster's start, each decrypted on
+  # its own with its chunk number (big-endian) as the IV.
+  raw_chunk_bytes: 0x10000
+  # File table (FST): magic, offset factor, cluster count; clusters (start in sectors) from
+  # fst_header_bytes; then the entries (type and name offset, offset or parent, size or end
+  # index, flags, cluster), the first being the root; then the names, NUL-terminated.
+  fst_magic: "46535400"
+  fst_header: ">4sII"
+  fst_header_bytes: 0x20
+  fst_cluster_entry: ">I28x"
+  fst_entry: ">IIIHH"
+  fst_name_offset_bits: 24
+  fst_dir_flag: 0x01
+  # Entries not on this disc (not extracted).
+  fst_skip_flag: 0x80
+  # Ticket: the title key (AES-CBC with the common key, IV the title ID zero-padded).
+  ticket_key_offset: 0x1BF
+  ticket_title_id_offset: 0x1DC
+  title_id_bytes: 8
+  # TMD: title ID, then version and content count; content records (ID, index, type, size,
+  # SHA-1) from tmd_contents_offset.
+  tmd_title_id: ">Q"
+  tmd_title_id_offset: 0x18C
+  tmd_version_count: ">HH"
+  tmd_version_offset: 0x1DC
+  tmd_contents_offset: 0xB04
+  tmd_content: ">IHHQ20s"
+  tmd_content_bytes: 0x30
+  # A content of this type bit is hashed: blocks of hashed_block_bytes, each the H0, H1 and
+  # H2 hashes (hash_fanout SHA-1s each, AES-CBC with a zero IV) in hash_area_bytes, then the
+  # data (IV: the block's H0 hash). The TMD holds the SHA-1 of the content's H3 hashes. Any
+  # other content is one AES-CBC stream (IV: its index, big-endian, zero-padded) and the TMD
+  # holds the SHA-1 of its first size bytes decrypted.
+  hashed_flag: 0x02
+  hashed_block_bytes: 0x10000
+  hash_area_bytes: 0x400
+  hash_fanout: 16
+  # H0, H1, H2 in each block; one H3 hash covers hash_fanout ** hash_levels blocks.
+  hash_levels: 3
+  content_iv: ">H"
+  read_chunk_bytes: 4194304
+  digest_chunk_bytes: 4194304
+  title_id_format: 016x
+  crc_format: 08x
+
 # Reading No-Intro / Redump names: "Title (Region) (Languages) (Rev 1) (Beta) ...".
 names:
   regions: [World, USA, Europe, Japan, Asia, Australia, Brazil, Canada, China, France,
