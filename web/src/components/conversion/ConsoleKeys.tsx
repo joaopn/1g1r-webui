@@ -1,8 +1,9 @@
 import { useMutation } from "@tanstack/react-query";
 import { KeyRound } from "lucide-react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { ApiError, api, upload } from "@/lib/api";
 import { formatCount } from "@/lib/format";
 import { invalidateFolder, keys, queryClient, useConsoleKeys } from "@/lib/queries";
@@ -21,6 +22,7 @@ export function KeyRow({
   detail,
   label,
   accept = ".bin",
+  paste,
 }: {
   kind: Kind;
   title: string;
@@ -30,8 +32,11 @@ export function KeyRow({
   label: string;
   /** The file picker's types. */
   accept?: string;
+  /** The placeholder of a field the key can be pasted in, for keys that are short text. */
+  paste?: string;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
+  const [pasted, setPasted] = useState("");
   const done = (status: KeyStatus) => {
     queryClient.setQueryData(keys.consoleKeys, status);
     // What can be decrypted changes with the keys.
@@ -63,6 +68,35 @@ export function KeyRow({
         <p className="text-muted-foreground text-sm">{help}</p>
       </div>
       <div className="flex shrink-0 gap-2">
+        {paste ? (
+          <form
+            className="flex gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              // Sent as the file upload's content: the server reads a key file as text too.
+              const file = new File([pasted.trim()], `${kind}.txt`);
+              add.mutate(file, { onSuccess: () => setPasted("") });
+            }}
+          >
+            <Input
+              type="password"
+              autoComplete="off"
+              className="h-8 w-72"
+              placeholder={paste}
+              aria-label={`${title} text`}
+              value={pasted}
+              onChange={(event) => setPasted(event.target.value)}
+            />
+            <Button
+              type="submit"
+              variant="outline"
+              size="sm"
+              disabled={add.isPending || pasted.trim() === ""}
+            >
+              Save
+            </Button>
+          </form>
+        ) : null}
         <Button
           variant="outline"
           size="sm"
@@ -108,6 +142,7 @@ const ROWS: Record<
     present: boolean;
     detail: string;
     accept?: string;
+    paste?: string;
   }
 > = {
   boot9: (data) => ({
@@ -134,6 +169,7 @@ const ROWS: Record<
     present: data.wiiu_common_key,
     detail: data.wiiu_common_key ? "added" : "missing",
     accept: ".bin,.key,.txt",
+    paste: "Paste the key (32 hex characters)",
   }),
   wiiu_keys: (data) => ({
     kind: "wiiu_keys",

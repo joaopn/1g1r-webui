@@ -13,6 +13,15 @@ const NONE: KeyStatus = {
   wiiu_keys: null,
 };
 
+/** A file's text (jsdom's File has no text()). */
+function readText(blob: Blob): Promise<string> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.readAsText(blob);
+  });
+}
+
 function renderKeys(
   status: KeyStatus,
   after: KeyStatus,
@@ -70,4 +79,35 @@ test("a Wii U set offers its two keys and its disc keys as keys.txt, never a 3DS
   await userEvent.upload(screen.getByLabelText("Wii U common key file"), file);
   expect(calls.some((c) => c.url.endsWith("/keys/wiiu_common_key"))).toBe(true);
   expect(await screen.findByText(/· added/)).toBeInTheDocument();
+});
+
+test("the Wii U common key can be pasted, is sent as the upload and cleared after", async () => {
+  const key = "0123456789abcdef0123456789abcdef";
+  const calls = renderKeys(
+    NONE,
+    { ...NONE, wiiu_common_key: true },
+    { label: "wiiu", kinds: ["wiiu_common_key", "wiiu_keys"], discKeys: true },
+  );
+  const field = await screen.findByLabelText("Wii U common key text");
+  expect(field).toHaveAttribute("type", "password");
+  expect(field).toHaveAttribute("placeholder", "Paste the key (32 hex characters)");
+  await userEvent.type(field, key);
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  const sent = calls.find((c) => c.url.endsWith("/keys/wiiu_common_key"));
+  expect(sent?.init?.method).toBe("POST");
+  const file = sent?.init?.body instanceof FormData ? sent.init.body.get("file") : null;
+  expect(file).toBeInstanceOf(File);
+  expect(await readText(file as File)).toBe(key);
+  expect(await screen.findByText(/· added/)).toBeInTheDocument();
+  expect(field).toHaveValue("");
+  // Only the common key has the field: keys.txt and the 3DS keys stay file-only.
+  expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(1);
+  expect(screen.queryByLabelText("keys.txt text")).not.toBeInTheDocument();
+});
+
+test("3DS keys have no paste field", async () => {
+  renderKeys(NONE, NONE);
+  expect(await screen.findByLabelText("boot9 file")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+  expect(screen.queryByPlaceholderText(/Paste/)).not.toBeInTheDocument();
 });
