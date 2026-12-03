@@ -326,7 +326,12 @@ def content_hashes(
     path: Path,
     read_chd: ChdReader = chd_track_hashes,
     read_rvz: RvzReader = rvz_disc_hash,
+    recorded: ContentHash | None = None,
 ) -> list[ContentHash]:
+    """`recorded`: a Wii U .wua's disc checksums, recorded when the app made it; a .wua is
+    looked up by them only, never by its own bytes (none without a record)."""
+    if path.suffix.lower() == f".{settings.wiiu.archive_extension}":
+        return [recorded] if recorded is not None else []
     if path.suffix.lower() == CHD_SUFFIX:
         track = disc_track(settings, read_chd(settings, path))
         return [track] if track is not None else []

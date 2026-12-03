@@ -201,6 +201,9 @@ class PlatformProfile(_Strict):
     # igir --merge-roms modes to identify with, each in its own run; a file is identified by
     # any of them (arcade sets are split or non-merged, and igir must be told which).
     igir_merge_modes: list[str] = Field(default_factory=list)
+    # False: igir cannot read the platform's files (Wii U .wua), so no scan runs it; each
+    # DAT's turn matches the disc checksums recorded when the app made the file instead.
+    igir_reads: bool = True
     # False: no source publishes this platform's DAT (Switch); only an upload can add one.
     dat_download: bool = True
     # Identified by title ID (Switch, `title_ids`), with or without a DAT: a base game, its
@@ -504,6 +507,15 @@ class DolphinConfig(_Strict):
     convert_args: list[str]
 
 
+class ZArchiveConfig(_Strict):
+    binary: str
+    # A pack or extract run's time limit: this, plus the data's size at min_bytes_per_second,
+    # at most max_timeout_seconds.
+    timeout_seconds: float = Field(gt=0)
+    min_bytes_per_second: float = Field(gt=0)
+    max_timeout_seconds: float = Field(gt=0)
+
+
 class ApplyConfig(_Strict):
     copy_chunk_bytes: int = Field(gt=0)
     temp_suffix: str = Field(min_length=1)
@@ -731,6 +743,16 @@ class WiiUConfig(_Strict):
     digest_chunk_bytes: int = Field(gt=0)
     title_id_format: str
     crc_format: str
+    # A disc image (what the app converts) and Cemu's archive of its title (what it makes).
+    image_extension: str
+    archive_extension: str
+    # The one folder at the root of a .wua: "<title ID>_v<version>" ({title_id}, {version}).
+    title_folder: str
+    # The free space a conversion reserves, from the .wux's size: the decrypted game (read
+    # back from the .wua once more for the check) and the .wua, each at most about this
+    # factor of it; plus the unzipped .wux when it comes in a zip.
+    game_size_factor: float = Field(gt=0)
+    archive_size_factor: float = Field(gt=0)
 
 
 class TitleIdConfig(_Strict):
@@ -958,6 +980,7 @@ class Settings(_Strict):
     archives: ArchivesConfig
     chdman: ChdmanConfig
     dolphin: DolphinConfig
+    zarchive: ZArchiveConfig
     hashing: HashingConfig
     lookups: LookupsConfig
     fuzzy: FuzzyConfig

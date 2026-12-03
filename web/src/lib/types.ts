@@ -564,6 +564,7 @@ export type ConversionStatus =
   | "byteswap"
   | "decrypt"
   | "make nsp"
+  | "make wua"
   | "flagged"
   | "part"
   | "done";

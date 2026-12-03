@@ -144,9 +144,11 @@ def _hashed(payload: bytes, key: bytes, c: WiiUConfig) -> tuple[bytes, bytes]:
     return bytes(out), h3
 
 
-def build(config: WiiUConfig) -> WiiUDisc:
+def build(config: WiiUConfig, common_key: bytes | None = None) -> WiiUDisc:
+    """A disc with random keys (`common_key`: that one instead, so several discs share it)."""
     c = config
-    disc_key, common_key, title_key = os.urandom(16), os.urandom(16), os.urandom(16)
+    disc_key, title_key = os.urandom(16), os.urandom(16)
+    common_key = common_key or os.urandom(16)
     sector = c.sector_bytes
     rpx = os.urandom(70000)
     big = os.urandom(18 * (c.hashed_block_bytes - c.hash_area_bytes) + 1234)

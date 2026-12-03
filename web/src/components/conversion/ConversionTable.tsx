@@ -16,6 +16,7 @@ const STATUS_STYLE: Record<ConversionStatus, string> = {
   byteswap: "border-primary text-primary",
   decrypt: "border-primary text-primary",
   "make nsp": "border-primary text-primary",
+  "make wua": "border-primary text-primary",
   part: "border-border text-muted-foreground",
   flagged: "border-status-warn text-status-warn",
   done: "border-status-good/60 text-status-good",

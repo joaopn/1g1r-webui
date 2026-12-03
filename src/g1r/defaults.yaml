@@ -673,6 +673,9 @@ platforms:
       default_target: wua
       # The set's subfolder holding each disc's key (`wiiu_keys`): left out of every listing.
       disc_keys_dir: keys
+      # igir cannot read .wux or .wua: a scan matches the disc checksums recorded when the
+      # app made each .wua (from its .wux) against each DAT instead.
+      igir_reads: false
       # The console keys its Conversion page offers to add (`wiiu_keys`).
       console_keys: [wiiu_common_key, wiiu_keys]
     ps2:
@@ -1042,6 +1045,15 @@ dolphin:
   timeout_seconds: 7200
   # Dolphin's suggested RVZ settings: 128 KiB blocks, zstd level 5.
   convert_args: ["-f", "rvz", "-b", "131072", "-c", "zstd", "-l", "5"]
+
+# ZArchive (Cemu's archive tool): `zarchive <folder> <file>` packs, `zarchive <file> <folder>`
+# extracts. A run's time limit grows with the data's size (capped: subprocess refuses a
+# timeout over about 24.8 days).
+zarchive:
+  binary: zarchive
+  timeout_seconds: 600
+  min_bytes_per_second: 2097152
+  max_timeout_seconds: 1728000
 
 jobs:
   # Folder scans run in the background, this many at a time (each on its own folder) unless
@@ -1469,6 +1481,16 @@ wiiu:
   digest_chunk_bytes: 4194304
   title_id_format: 016x
   crc_format: 08x
+  # The disc image converted, and what it becomes: Cemu's archive (made with ZArchive).
+  image_extension: wux
+  archive_extension: wua
+  # Cemu reads a .wua whose root holds one folder named so.
+  title_folder: "{title_id}_v{version}"
+  # Free space reserved per conversion, from the .wux's size: the decrypted game (and its
+  # copy read back from the .wua) and the .wua, each at most this factor of it, plus the
+  # unzipped .wux for a zipped one.
+  game_size_factor: 1.0
+  archive_size_factor: 1.0
 
 # Reading No-Intro / Redump names: "Title (Region) (Languages) (Rev 1) (Beta) ...".
 names:

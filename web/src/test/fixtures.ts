@@ -333,6 +333,7 @@ export const FOLDER_CARD: FolderCard = {
     byteswap: 0,
     decrypt: 0,
     "make nsp": 0,
+    "make wua": 0,
     flagged: 0,
     part: 0,
     repack: 0,

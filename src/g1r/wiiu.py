@@ -194,19 +194,36 @@ def _cipher(key: bytes, iv: bytes):
     return AES.new(key, AES.MODE_CBC, iv)
 
 
-def _partition_table(reader: WuxReader, disc_key: bytes) -> bytes | None:
-    """The decrypted partition table, or None when the key does not open it."""
+def _raw_table(reader: WuxReader) -> bytes:
     c = reader.config
+    return reader.read(c.partition_table_offset, c.partition_table_bytes)
+
+
+def _opened_table(raw: bytes, disc_key: bytes, c: WiiUConfig) -> bytes | None:
+    """The partition table decrypted with `disc_key`, or None when the key does not open it."""
     if len(disc_key) != c.key_bytes:
         return None
-    raw = reader.read(c.partition_table_offset, c.partition_table_bytes)
     table = _cipher(disc_key, bytes(c.aes_block_bytes)).decrypt(raw)
     return table if table.startswith(bytes.fromhex(c.partition_table_magic)) else None
+
+
+def _partition_table(reader: WuxReader, disc_key: bytes) -> bytes | None:
+    """The decrypted partition table, or None when the key does not open it."""
+    return _opened_table(_raw_table(reader), disc_key, reader.config)
 
 
 def key_opens(reader: WuxReader, disc_key: bytes) -> bool:
     """Whether `disc_key` is this disc's key (its partition table decrypts)."""
     return _partition_table(reader, disc_key) is not None
+
+
+def opening_key(reader: WuxReader, keys: list[bytes]) -> bytes | None:
+    """The first of `keys` that is this disc's key (`key_opens`), or None. The table is read
+    once for all of them: a zip member read backwards starts over from its beginning."""
+    if not keys:
+        return None
+    raw = _raw_table(reader)
+    return next((k for k in keys if _opened_table(raw, k, reader.config) is not None), None)
 
 
 def _partitions(table: bytes, c: WiiUConfig) -> list[_Partition]:

@@ -1001,6 +1001,8 @@ def build_router(
         )
         filecache.forget(conn, label)
         statistics.forget(conn, label)
+        # The disc checksums its conversions recorded (Wii U) go with the set.
+        conn.execute("DELETE FROM disc_checksum WHERE folder_label = ?", (label,))
         igir.cache_path(settings, label).unlink(missing_ok=True)
 
     @router.put("/folders/{label}/hidden")

@@ -10,6 +10,23 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npx biome ci . && npx tsc --noEmit && npx vitest run && npm run build
 
+# --- ZArchive (Cemu's .wua tool, MIT-0), built from its tagged source: `zarchive <folder>
+# <file>` packs, `zarchive <file> <folder>` extracts. It has no version flag, so the pinned
+# version is written next to the binary. Only the binary, its LICENSE and VERSION leave here.
+FROM debian:trixie-slim AS zarchive-build
+ARG ZARCHIVE_VERSION=v0.1.2
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      cmake g++ make libzstd-dev pkg-config curl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+RUN mkdir -p /src /out \
+ && curl -fsSL "https://github.com/Exzap/ZArchive/archive/refs/tags/${ZARCHIVE_VERSION}.tar.gz" \
+      | tar -xz -C /src --strip-components=1 \
+ && cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release \
+ && cmake --build /build --parallel \
+ && cp /build/zarchive /src/LICENSE /out/ \
+ && echo "${ZARCHIVE_VERSION}" > /out/VERSION
+
 # --- Stage 2: tools and the Python app.
 FROM node:24-trixie-slim AS app
 
@@ -45,6 +62,11 @@ RUN git init -q /tmp/cl && cd /tmp/cl \
  && mv clonelists /opt/retool/clonelists && cp LICENSE /opt/retool/clonelists/LICENSE \
  && echo "${CLONELISTS_COMMIT}" > /opt/retool/clonelists/COMMIT \
  && rm -rf /tmp/cl
+
+# ZArchive, with its LICENSE and pinned VERSION beside it; on PATH as `zarchive`. zstd is
+# linked into it (the static library comes with libzstd-dev): it needs no library here.
+COPY --from=zarchive-build /out/ /opt/zarchive/
+RUN ln -s /opt/zarchive/zarchive /usr/local/bin/zarchive
 
 COPY docker/tool-versions.sh /usr/local/bin/tool-versions
 # Streams a CHD's tracks into their hashes for online lookups (lookups.chd).

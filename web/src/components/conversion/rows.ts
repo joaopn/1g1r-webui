@@ -10,6 +10,7 @@ export const STATUS_ORDER: ConversionStatus[] = [
   "byteswap",
   "decrypt",
   "make nsp",
+  "make wua",
   "flagged",
   "part",
   "done",
@@ -24,6 +25,7 @@ export const STATUS_LABELS: Record<ConversionStatus, string> = {
   byteswap: "fix byte order",
   decrypt: "decrypt",
   "make nsp": "make NSP",
+  "make wua": "make WUA",
   part: "track",
   flagged: "flagged",
   done: "done",
@@ -43,7 +45,8 @@ export const converting = (row: ConversionRow) =>
   row.status === "make rvz" ||
   row.status === "byteswap" ||
   row.status === "decrypt" ||
-  row.status === "make nsp";
+  row.status === "make nsp" ||
+  row.status === "make wua";
 
 /** The quick views above the table; add one here and it appears in the bar with its count. */
 export const CONVERSION_VIEWS: ConversionView[] = [

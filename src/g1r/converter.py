@@ -5,7 +5,10 @@ Wrap: the ROM goes into a new zip as its only member; the zip is re-read and its
 name, size and CRC32 must equal the ROM's. Unwrap: the archive's ROM member is extracted;
 its size and CRC32 must equal what the scan listed. Byteswap: the ROM is written in the
 native byte order (bare or zipped), read back and swapped again, and must equal the original.
-Either way the source is left as it was: moving or deleting it is the journal's next step.
+Wii U: the disc (a .wux, unzipped first when it comes zipped) is hashed whole, decrypted into
+Cemu's title folder, packed as a .wua with ZArchive, and the .wua extracted again must give
+back every folder and file. Either way the source is left as it was: moving or deleting it is
+the journal's next step.
 """
 
 import hashlib
@@ -15,7 +18,7 @@ import subprocess
 import zipfile
 import zlib
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
@@ -25,17 +28,23 @@ from g1r import (
     conversion,
     cso,
     decrypt,
+    disc_keys,
     discs,
     hashing,
     moves,
     stopping,
     switch_package,
+    wiiu,
 )
 from g1r.config import Settings
 
 CRC_FORMAT = "08x"
 # Inside a disc conversion's work directory: the files unpacked or decoded for chdman.
 UNPACKED = "source"
+# Inside a Wii U conversion's: the folder ZArchive packs (holding only the title folder), and
+# the one the .wua is extracted to for the check.
+TITLE = "title"
+BACK = "back"
 
 # Writes one archive member's bytes to a new file: (settings, archive, member, output).
 Extractor = Callable[[Settings, Path, str, Path], None]
@@ -122,6 +131,11 @@ def _padded_warning(pads: dict[Path, int]) -> str:
     )
 
 
+def _stoppable(done: int, total: int) -> None:
+    """A progress callback that stops the step when the run is being stopped."""
+    stopping.check()
+
+
 def _drop_unpacked(work: Path) -> None:
     """Remove what was unpacked for the conversion as soon as the output is written."""
     shutil.rmtree(work / UNPACKED, ignore_errors=True)
@@ -141,10 +155,12 @@ class Swapped:
 
 @dataclass(frozen=True)
 class Converted:
-    """A conversion's output: its stat, and what the run reports about it ("" for nothing)."""
+    """A conversion's output: its stat, what the run reports about it ("" for nothing), and
+    for a Wii U disc the checksums of the disc it was made from (recorded with it)."""
 
     stat: os.stat_result
     warning: str = ""
+    disc: wiiu.DiscDigests | None = None
 
 
 class Converter:
@@ -168,6 +184,7 @@ class Converter:
             raise moves.MoveError(f"{step.destination} already exists")
         temp = moves.temp_path(self.config, step.destination)
         warning = ""
+        disc = None
         try:
             if step.recipe in (conversion.RECIPE_DISC, conversion.RECIPE_ARCHIVE_DISC):
                 warning = self._disc(step, temp)
@@ -179,6 +196,8 @@ class Converter:
                 self._repack(step, temp)
             elif step.recipe == conversion.RECIPE_NSP:
                 self._nsp(step, temp)
+            elif step.recipe == conversion.RECIPE_WIIU:
+                disc = self._wiiu(step, temp)
             elif step.member is None:
                 self._wrap(step.source, temp)
             else:
@@ -194,7 +213,7 @@ class Converter:
             temp.unlink(missing_ok=True)
             raise
         moves.fsync_dir(step.destination.parent)
-        return Converted(step.destination.stat(), warning)
+        return Converted(step.destination.stat(), warning, disc)
 
     def _wrap(self, source: Path, temp: Path) -> None:
         crc, size = crc_and_size(self.config.copy_chunk_bytes, source)
@@ -405,6 +424,114 @@ class Converter:
         except switch_package.PackageError as exc:
             temp.unlink(missing_ok=True)
             raise moves.MoveError(f"{step.source.name}: {exc}; nothing was changed") from exc
+
+    def _wiiu(self, step, temp: Path) -> wiiu.DiscDigests:
+        """A Wii U disc: hashed whole (its checksums are what identifies the .wua), decrypted
+        into Cemu's title folder "<title ID>_v<version>", packed with ZArchive, and extracted
+        again: the same folders, and every file of the same size and SHA-1. The unzipped
+        .wux goes once decrypted, the decrypted files once packed."""
+        config = self.settings.wiiu
+        name = PurePosixPath(step.member or step.source.name).name
+        common = decrypt.wiiu_common_key(self.settings)
+        if common is None:
+            raise moves.MoveError("no Wii U common key: add it under Console keys")
+        work = moves.work_path(self.config, step.destination)
+        try:
+            work.mkdir()
+        except FileExistsError as exc:
+            raise moves.MoveError(f"{work} already exists (left by an interrupted run?)") from exc
+        try:
+            source = step.source
+            if step.member is not None:
+                source = work / UNPACKED / name
+                source.parent.mkdir()
+                self.extract(self.settings, step.source, step.member, source)
+                listed = ((step.member_crc32 or "").lower(), step.member_size)
+                if crc_and_size(self.config.copy_chunk_bytes, source) != listed:
+                    raise moves.MoveError(f"{step.member} did not extract as the archive lists it")
+            title = work / TITLE
+            title.mkdir()
+            game = title / TITLE
+            try:
+                with source.open("rb") as handle:
+                    reader = wiiu.WuxReader(handle, config)
+                    digests = wiiu.disc_digests(reader, _stoppable)
+                    key = self._disc_key(step, reader)
+                    info = wiiu.decrypt_game(reader, key, common, game, _stoppable)
+            except wiiu.WiiUError as exc:
+                raise moves.MoveError(f"{name}: {exc}; nothing was changed") from exc
+            game.rename(title / config.title_folder.format(**asdict(info)))
+            # Everything below compares with the decrypted files: the unzipped .wux goes now.
+            _drop_unpacked(work)
+            tree = self._tree(title)
+            size = sum(each for each, _ in tree[1].values())
+            self._zarchive(title, temp, size, "pack")
+            shutil.rmtree(title)
+            back = work / BACK
+            self._zarchive(temp, back, size, "extract")
+            if self._tree(back) != tree:
+                raise moves.MoveError(f"the .wua of {name} does not give back the same files")
+            return digests
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def _disc_key(self, step, reader: wiiu.WuxReader) -> bytes:
+        """The disc's key: its file in the set's keys folder, else the key of the stored
+        keys.txt that opens it. Never shown or logged."""
+        root = step.source.parents[len(PurePosixPath(step.rel_path).parts) - 1]
+        key = disc_keys.find_key(self.settings, step.platform, root, step.rel_path, step.member)
+        if key is None:
+            key = wiiu.opening_key(reader, decrypt.wiiu_keys(self.settings))
+        if key is None:
+            raise moves.MoveError(
+                f"no disc key for {step.source.name}: add it to the keys folder, or a keys.txt"
+                " holding it under Console keys"
+            )
+        return key
+
+    def _tree(self, root: Path) -> tuple[set[str], dict[str, tuple[int, str]]]:
+        """The folders under `root`, and each file's size and SHA-1, by path."""
+        folders, files = set(), {}
+        for path in sorted(root.rglob("*")):
+            stopping.check()
+            name = path.relative_to(root).as_posix()
+            if path.is_symlink():
+                raise moves.MoveError(f"{name} is a link")
+            if path.is_dir():
+                folders.add(name)
+                continue
+            digest = hashlib.sha1(usedforsecurity=False)
+            with path.open("rb") as handle:
+                while chunk := handle.read(self.config.copy_chunk_bytes):
+                    stopping.check()
+                    digest.update(chunk)
+            files[name] = (path.stat().st_size, digest.hexdigest())
+        return folders, files
+
+    def _zarchive(self, source: Path, output: Path, size: int, what: str) -> None:
+        """`zarchive <source> <output>`: packs a folder into a new file (it refuses an existing
+        one), or extracts a file into a folder. Its time limit grows with `size`."""
+        config = self.settings.zarchive
+        timeout = min(
+            config.timeout_seconds + size / config.min_bytes_per_second,
+            config.max_timeout_seconds,
+        )
+        try:
+            result = stopping.run(
+                [config.binary, str(source), str(output)],
+                timeout,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                errors="replace",
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise moves.MoveError(f"ZArchive could not {what} {source.name}: {exc}") from exc
+        if result.returncode != 0:
+            detail = (result.stdout or "").strip().splitlines()
+            told = detail[-1] if detail else f"it exited with {result.returncode}"
+            raise moves.MoveError(f"ZArchive could not {what} {source.name}: {told}")
 
     def _trailing_fill(self, step) -> tuple[int, int] | None:
         """`cards.trailing_fill` of the original, read again (an unpacked copy is gone): a

@@ -8,12 +8,15 @@ byte-swapped ROM into its native order) and names the check that would prove it.
 """
 
 import fnmatch
+import hashlib
 import sqlite3
+import zipfile
+import zlib
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from g1r import cards, cso, decrypt, discs, switch_package
+from g1r import cards, cso, decrypt, disc_keys, discs, switch_package, wiiu
 from g1r.config import PLAIN, Settings, TargetConfig
 
 REASON_ORIGINALS = "originals"
@@ -31,6 +34,8 @@ BYTESWAP = "byteswap"
 DECRYPT = "decrypt"
 # A Switch NSZ rewritten as an NSP.
 MAKE_NSP = "make nsp"
+# A Wii U disc (.wux) decrypted with its keys and packed as Cemu's .wua.
+MAKE_WUA = "make wua"
 # What a card image's header says, as the Conversion table explains it.
 NOTE_TEXT = {
     cards.ENCRYPTED: (
@@ -52,11 +57,12 @@ STATUSES = (
     BYTESWAP,
     DECRYPT,
     MAKE_NSP,
+    MAKE_WUA,
     FLAGGED,
     PART,
     DONE,
 )
-CONVERTING = (WRAP, UNWRAP, REPACK, MAKE_CHD, MAKE_RVZ, BYTESWAP, DECRYPT, MAKE_NSP)
+CONVERTING = (WRAP, UNWRAP, REPACK, MAKE_CHD, MAKE_RVZ, BYTESWAP, DECRYPT, MAKE_NSP, MAKE_WUA)
 # The only archive the app writes; other targets are listed but never produced here.
 ZIP = "zip"
 ZIP_SUFFIX = f".{ZIP}"
@@ -79,6 +85,8 @@ RECIPE_BYTESWAP = "byteswap"
 RECIPE_DECRYPT = "decrypt"
 # A Switch package rewritten as an NSP (switch_package.build), proved by content IDs.
 RECIPE_NSP = "nsp"
+# A Wii U disc (bare .wux, or a zip's one .wux) decrypted and packed as a .wua (converter._wiiu).
+RECIPE_WIIU = "wiiu"
 
 
 @dataclass
@@ -105,8 +113,12 @@ class ConversionRow:
     output_member: str | None = None
     # Decrypt: the card image format (settings.card_images), whose hashes prove the output.
     card_image: str | None = None
-    # An NSP: the size it will have (read from the package), for the free-space check.
+    # The free space it needs (the free-space check): an NSP's size, read from the package;
+    # a Wii U disc's estimate (its work files and the .wua).
     output_bytes: int | None = None
+    # A Wii U disc: the set's platform, whose disc keys folder the converter reads the key from
+    # (never the key itself).
+    platform: str | None = None
 
 
 def waiting(rows: list[ConversionRow]) -> set[str]:
@@ -230,11 +242,14 @@ def rows(
         )
         roms = [m for m in row.members if is_rom(m["name"])]
         ext = _ext(rel)
+        wux = _wux_of(settings, target, f["kind"], row, roms)
         if rel in problems:
             row.status, row.note = FLAGGED, problems[rel]
         elif lossy(PurePosixPath(rel).name):
             row.status = FLAGGED
             row.note = "already stripped of data (scrubbed or trimmed): never converted further"
+        elif wux:
+            _make_wua(settings, label, platform, row, root, wux, delete_originals)
         elif row.container in package_formats:
             if row.container == target.produces:
                 row.status = DONE
@@ -460,6 +475,100 @@ def _cached_plan(path: Path, size: int, mtime: int, settings) -> list:
 # The latest package plan of each path, with its size and mtime: proposals are made on every
 # request, and reading a package's headers each time is wasted.
 _PLANS: dict = {}
+
+
+def _wux_of(settings, target, kind: str, row, roms: list[dict]) -> dict | bool:
+    """On a .wua target, a Wii U disc the app converts: True for a bare .wux, the member for
+    a zip whose one ROM is a .wux; else False."""
+    config = settings.wiiu
+    if target.produces != config.archive_extension:
+        return False
+    if kind == "rom":
+        return _ext(row.rel_path) == config.image_extension
+    if row.container == ZIP and len(roms) == 1 and _ext(roms[0]["name"]) == config.image_extension:
+        return roms[0]
+    return False
+
+
+def _make_wua(settings, label, platform, row, root: Path | None, wux, delete_originals) -> None:
+    """A Wii U disc: decrypted and packed as a .wua beside it, when the common key is stored
+    and its disc key found (a file in the set's keys folder, else a key of the keys.txt added
+    that opens the disc); else flagged with what is missing."""
+    member = wux if isinstance(wux, dict) else None
+    stem = PurePosixPath(row.rel_path).stem
+    if root is None:
+        row.status, row.note = FLAGGED, "the folder is not available to look for its disc key"
+        return
+    if decrypt.wiiu_common_key(settings) is None:
+        row.status = FLAGGED
+        row.note = "to convert it, add the Wii U common key under Console keys on this page"
+        return
+    found = _disc_key_found(settings, platform, root, row, member)
+    if isinstance(found, str):
+        row.status, row.note = FLAGGED, found
+        return
+    if not found:
+        keys_dir = settings.platforms.profiles[platform].disc_keys_dir
+        row.status = FLAGGED
+        row.note = (
+            f"no disc key: add {keys_dir}/{stem}.{settings.wiiu_keys.key_extension}, "
+            "or a keys.txt holding it under Console keys"
+        )
+        return
+    config = settings.wiiu
+    image = member["size"] if member else row.size
+    game = int(image * config.game_size_factor)
+    archive = int(image * config.archive_size_factor)
+    # The unzipped .wux (from a zip), the decrypted game, the .wua, the game read back from it.
+    row.output_bytes = (image if member else 0) + game + archive + game
+    row.status, row.recipe, row.platform = MAKE_WUA, RECIPE_WIIU, platform
+    row.source_member = member
+    row.output = str(PurePosixPath(row.rel_path).parent / f"{stem}.{config.archive_extension}")
+    row.verify = (
+        "every file must match the hashes the disc carries; the .wua read back must equal the "
+        "decrypted files"
+    )
+    row.note = "decrypted with the disc key and the common key, packed as Cemu's .wua"
+    if member:
+        row.note = f"unzipped to a work folder, {row.note}"
+    _originals(settings, label, row, delete_originals)
+
+
+def _disc_key_found(settings, platform, root: Path, row, member) -> bool | str:
+    """Whether the disc's key is there: its file in the keys folder, else a key of the stored
+    keys.txt that opens the disc (tried once per file and keys.txt, then remembered). A file
+    that cannot be read as a disc gives the reason instead."""
+    name = member["name"] if member else None
+    if disc_keys.find_key(settings, platform, root, row.rel_path, name) is not None:
+        return True
+    keys = decrypt.wiiu_keys(settings)
+    if not keys:
+        return False
+    path = root / row.rel_path
+    try:
+        mtime = path.stat().st_mtime_ns
+    except OSError as exc:
+        return f"the file could not be read: {exc.strerror}"
+    stamp = (row.size, mtime, hashlib.sha1(b"".join(keys)).hexdigest())
+    kept = _KEY_TRIALS.get((path, name))
+    if kept is None or kept[0] != stamp:
+        kept = _KEY_TRIALS[(path, name)] = (stamp, _try_keys(settings, path, name, keys))
+    return kept[1]
+
+
+def _try_keys(settings, path: Path, member: str | None, keys: list[bytes]) -> bool | str:
+    try:
+        with cards.open_payload(path, member) as handle:
+            return wiiu.opening_key(wiiu.WuxReader(handle, settings.wiiu), keys) is not None
+    except wiiu.WiiUError as exc:
+        return str(exc)
+    except (OSError, EOFError, zipfile.BadZipFile, zlib.error, KeyError) as exc:
+        return f"the file could not be read: {exc}"
+
+
+# The keys.txt trial of each Wii U disc (path, member), with its size, mtime and the keys
+# tried: proposals are made on every request, and opening a disc each time is wasted.
+_KEY_TRIALS: dict = {}
 
 
 def _cannot_decrypt(settings, profile, card: tuple[bool, str], seeds) -> str | None:

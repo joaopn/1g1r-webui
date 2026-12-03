@@ -96,9 +96,10 @@ RENAMED = (
     "file_cache",
     "keep_choice",
     "update_keep",
+    "disc_checksum",
 )
 # Tables without a foreign key on folder_file: an old row at the new name is dropped first.
-UNTIED = ("manual_identity", "file_cache", "keep_choice", "update_keep")
+UNTIED = ("manual_identity", "file_cache", "keep_choice", "update_keep", "disc_checksum")
 # Rows that stay under the path they were written with: the files themselves (moved by
 # `_rename_rows`), the journal (a record), and where renamed or moved files came from (kept
 # apart).
@@ -156,6 +157,8 @@ class Move:
     output_member: str | None = None
     # Decrypt only: the card image format whose hashes prove the output.
     card_image: str | None = None
+    # Wii U only: the set's platform, whose disc keys folder holds the disc's key.
+    platform: str | None = None
 
 
 def token(plan: list[Move]) -> str:
@@ -264,11 +267,12 @@ def plan_conversions(
             (m for m in row.members if PurePosixPath(m["name"]).name == Path(row.output).name),
             None,
         )
-        if row.recipe in (conversion.RECIPE_BYTESWAP, conversion.RECIPE_DECRYPT):
+        own_member = (conversion.RECIPE_BYTESWAP, conversion.RECIPE_DECRYPT, conversion.RECIPE_WIIU)
+        if row.recipe in own_member:
             member = row.source_member
-        # Unwrap, and a byteswap or decryption from an archive, read one member as the scan
-        # listed it.
-        reads = (conversion.RECIPE_UNWRAP, conversion.RECIPE_BYTESWAP, conversion.RECIPE_DECRYPT)
+        # Unwrap, and a byteswap, decryption or Wii U disc from an archive, read one member as
+        # the scan listed it.
+        reads = (conversion.RECIPE_UNWRAP, *own_member)
         unwrap = member is not None and row.recipe in reads
         sources = [f, *parts]
         plan.append(
@@ -296,6 +300,7 @@ def plan_conversions(
                 word_bytes=row.word_bytes,
                 output_member=row.output_member,
                 card_image=row.card_image,
+                platform=row.platform,
             )
         )
         for source in sources:
@@ -316,7 +321,7 @@ def _conversion_space(row: conversion.ConversionRow, sources, member) -> int:
     """Bytes the conversion needs free: the output (at most its data's size), and for a
     disc the tracks extracted back for the check (plus, from an archive, the unpacked copy)."""
     total = sum(s["size"] for s in sources)
-    if row.recipe == conversion.RECIPE_NSP and row.output_bytes:
+    if row.recipe in (conversion.RECIPE_NSP, conversion.RECIPE_WIIU) and row.output_bytes:
         return row.output_bytes
     if row.recipe in (conversion.RECIPE_UNWRAP, conversion.RECIPE_BYTESWAP) and member:
         return member["size"]
@@ -717,6 +722,7 @@ def carry_over(
         "DELETE FROM folder_file WHERE folder_label = ? AND rel_path = ?",
         (label, new),
     )
+    conn.execute("DELETE FROM disc_checksum WHERE folder_label = ? AND rel_path = ?", (label, new))
     conn.execute(
         "INSERT INTO folder_file (folder_label, rel_path, size, mtime_ns, kind) "
         "VALUES (?, ?, ?, ?, ?)",
@@ -755,9 +761,10 @@ def _drop_output(conn, label: str, output: str, original: str) -> None:
             f"UPDATE {table} SET rel_path = ? WHERE folder_label = ? AND rel_path = ?",
             (original, label, output),
         )
-    conn.execute(
-        "DELETE FROM manual_identity WHERE folder_label = ? AND rel_path = ?", (label, output)
-    )
+    for table in ("manual_identity", "disc_checksum"):
+        conn.execute(
+            f"DELETE FROM {table} WHERE folder_label = ? AND rel_path = ?", (label, output)
+        )
     conn.execute("DELETE FROM folder_file WHERE folder_label = ? AND rel_path = ?", (label, output))
 
 
@@ -837,15 +844,18 @@ def _wrapped_members(m: Move) -> list[tuple]:
         ]
 
 
-def _settle(conn, kind: str, label: str, op_id: int, m: Move, moved, warning: str = "") -> None:
-    """The step is done: record it and update where the table finds the files."""
+def _settle(
+    conn, kind: str, label: str, op_id: int, m: Move, moved, warning: str = "", disc=None
+) -> None:
+    """The step is done: record it and update where the table finds the files. `disc`: the
+    disc checksums of a Wii U output (wiiu.DiscDigests), recorded for it."""
     members = _wrapped_members(m) if m.action == CONVERT else []
     with _transaction(conn):
-        _record_done(conn, kind, label, op_id, m, moved, members, warning)
+        _record_done(conn, kind, label, op_id, m, moved, members, warning, disc)
 
 
 def _record_done(
-    conn, kind: str, label: str, op_id: int, m: Move, moved, members, warning: str = ""
+    conn, kind: str, label: str, op_id: int, m: Move, moved, members, warning: str = "", disc=None
 ) -> None:
     """`_settle` inside the caller's transaction."""
     _set_state(conn, op_id, DONE, moved=moved, warning=warning)
@@ -857,6 +867,12 @@ def _record_done(
         )
     elif m.action == CONVERT:
         carry_over(conn, label, m.rel_path, m.paired_rel, moved, members, m.recipe in SAME_BYTES)
+        if disc is not None:
+            # What identifies the .wua: igir cannot read it, and its own bytes are no dump's.
+            conn.execute(
+                "INSERT OR REPLACE INTO disc_checksum VALUES (?, ?, ?, ?, ?, ?)",
+                (label, m.paired_rel, disc.size, disc.crc32, disc.md5, disc.sha1),
+            )
         if m.recipe == conversion.RECIPE_DECRYPT:
             # The output is the decrypted image: only "trimmed" still holds for it.
             conn.execute(
@@ -1093,6 +1109,7 @@ def _run(config, conn, run_id: int, label: str, plan: list[Move], convert, worke
                     m,
                     moved and moved.stat,
                     moved.warning if moved else "",
+                    moved.disc if moved else None,
                 )
                 finished.append(m)
                 if moved and moved.warning:

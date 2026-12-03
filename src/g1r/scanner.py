@@ -3,7 +3,8 @@ them against the DAT.
 
 Identification is igir's checksum match first; for files igir leaves unmatched on
 platforms with copier headers, the header-stripped data is looked up by CRC and size, and
-on platforms with several byte orders, a swapped file's data in the native order.
+on platforms with several byte orders, a swapped file's data in the native order. A Wii U
+.wua, which igir cannot read, is matched by the disc checksums its conversion recorded.
 Without an active DAT the scan still takes the inventory, which is all conversion needs.
 """
 
@@ -232,6 +233,17 @@ def _crc_index(dat: Dat) -> dict[tuple[str, int], set[str]]:
         for rom in game.roms:
             if rom.crc and rom.size is not None:
                 index.setdefault((rom.crc, rom.size), set()).add(game.name)
+    return index
+
+
+def _disc_index(dat: Dat) -> dict[tuple[str, int], set[str]]:
+    """Games by (SHA-1, size) of each ROM that has a SHA-1, else by (CRC32, size)."""
+    index: dict[tuple[str, int], set[str]] = {}
+    for game in dat.games:
+        for rom in game.roms:
+            checksum = rom.sha1 or rom.crc
+            if checksum and rom.size is not None:
+                index.setdefault((checksum, rom.size), set()).add(game.name)
     return index
 
 
@@ -556,6 +568,7 @@ class Scanner:
         if left:
             raise ConvertFirst(f"{left} files to convert or discard first; nothing identified")
         final = [f for f in files if f.rel_path not in waiting]
+        found.discs = self._disc_checksums(conn, label)
         # The files this scan identifies; with `rematch`, the matched ones count as found.
         again = final
         if rematch:
@@ -682,6 +695,17 @@ class Scanner:
         return "; ".join(summary + notes)
 
     @staticmethod
+    def _disc_checksums(conn, label: str) -> dict[str, ContentHash]:
+        """The disc checksums the conversions recorded for files of the set (Wii U .wua)."""
+        return {
+            rel: ContentHash(hashing.FULL, size, crc32, md5, sha1)
+            for rel, size, crc32, md5, sha1 in conn.execute(
+                "SELECT rel_path, size, crc32, md5, sha1 FROM disc_checksum WHERE folder_label = ?",
+                (label,),
+            )
+        }
+
+    @staticmethod
     def _matched(conn, label: str, found: "Found") -> set[str]:
         """The folder's files an earlier scan or a manual match identified, entered in `found`
         as identified: the identification steps then pass them by, and duplicates still see
@@ -697,6 +721,10 @@ class Scanner:
             matched.add(rel)
         return matched
 
+    @property
+    def _wua_suffix(self) -> str:
+        return f".{self.settings.wiiu.archive_extension}"
+
     def _source_label(self, entry) -> str:
         source = self.settings.dats.sources.get(entry.id)
         return source.label if source else entry.id
@@ -704,9 +732,37 @@ class Scanner:
     def _dat_pass(
         self, entry, dat: Dat, named, platform, root, roms, unmatched, found, progress, run_igir
     ) -> None:
-        """One DAT's turn: igir's checksum match, then the header-stripped check, on the files
-        no earlier step identified. `run_igir`: the
-        folder's igir cache and time limit."""
+        """One DAT's turn: igir's checksum match (on platforms whose files igir reads), the
+        recorded disc checksums, then the header-stripped check, on the files no earlier step
+        identified. `run_igir`: the folder's igir cache and time limit."""
+        sha1 = entry.version["sha1"]
+        if self.settings.platforms.profiles[platform].igir_reads:
+            self._igir_pass(entry, dat, platform, root, roms, found, progress, run_igir, named)
+        recorded = [f for f in unmatched() if f.rel_path in found.discs]
+        if recorded:
+            # A .wua (Wii U), which igir cannot read: what its conversion recorded of the disc.
+            index = _disc_index(dat)
+            for f in progress.each(f"Matching recorded disc checksums{named}", recorded):
+                disc = found.discs[f.rel_path]
+                games = index.get((disc.sha1, disc.size), set())
+                games |= index.get((disc.crc32, disc.size), set())
+                found.identify(f.rel_path, games, METHOD_CHECKSUM, dat=sha1)
+        if self.settings.headers.get(platform):
+            # igir matches a headered file, but not a headered ROM inside a zip.
+            index = _crc_index(dat)
+            self._hash(platform, root, unmatched(), found, progress, f"Hashing{named}")
+            for f in progress.each(f"Checking header-stripped data{named}", unmatched()):
+                keys = [
+                    [h.crc32, h.size]
+                    for h in self._content_hashes(platform, root, f, found)
+                    if h.variant.split(":")[0] == hashing.HEADERLESS
+                ]
+                found.identify(f.rel_path, _look(index, keys), METHOD_HEADERLESS, dat=sha1)
+
+    def _igir_pass(
+        self, entry, dat: Dat, platform, root, roms, found, progress, run_igir, named
+    ) -> None:
+        """igir's checksum match of the DAT over the folder, for the files not identified."""
         sha1 = entry.version["sha1"]
         dat_file = self.settings.paths.data_dir / entry.version["file"]
         modes = self.settings.platforms.profiles[platform].igir_merge_modes
@@ -750,17 +806,6 @@ class Scanner:
                     METHOD_CHECKSUM,
                     dat=sha1,
                 )
-        if self.settings.headers.get(platform):
-            # igir matches a headered file, but not a headered ROM inside a zip.
-            index = _crc_index(dat)
-            self._hash(platform, root, unmatched(), found, progress, f"Hashing{named}")
-            for f in progress.each(f"Checking header-stripped data{named}", unmatched()):
-                keys = [
-                    [h.crc32, h.size]
-                    for h in self._content_hashes(platform, root, f, found)
-                    if h.variant.split(":")[0] == hashing.HEADERLESS
-                ]
-                found.identify(f.rel_path, _look(index, keys), METHOD_HEADERLESS, dat=sha1)
 
     def _content_hashes(self, platform, root, f: InventoryFile, found: "Found") -> list:
         """A file's hashes (CRC32, MD5, SHA1 of each ROM payload, header-stripped too; a
@@ -773,6 +818,11 @@ class Scanner:
     def _read_hashes(self, platform, root, f: InventoryFile, found: "Found") -> list:
         """`_content_hashes` without storing the result: safe to run for several files at
         once (each touches only its own cache entry)."""
+        if f.rel_path.lower().endswith(self._wua_suffix):
+            # Never read: what the conversion recorded of the disc, if it did.
+            return content_hashes(
+                self.settings, platform, root / f.rel_path, recorded=found.discs.get(f.rel_path)
+            )
         profile = self.settings.platforms.profiles[platform]
         name = step(
             "content-hashes",
@@ -818,6 +868,8 @@ class Scanner:
             return "the disc's tracks could not be read"
         if f.rel_path.lower().endswith(RVZ_SUFFIX):
             return "the disc could not be read"
+        if f.rel_path.lower().endswith(self._wua_suffix):
+            return "no disc checksum recorded (converted outside the app)"
         if any(
             rel == f.rel_path and member.name.lower().endswith(RVZ_SUFFIX)
             for rel, member in found.members
@@ -886,6 +938,10 @@ class Scanner:
             if f.kind == "rom" and f.rel_path.lower().endswith(RVZ_SUFFIX):
                 # Not a size: a key equal only for the same disc of the same game.
                 return rvz_identity(root / f.rel_path)
+            if f.kind == "rom" and f.rel_path.lower().endswith(self._wua_suffix):
+                # The disc's, as recorded (None without a record: never compared).
+                disc = found.discs.get(f.rel_path)
+                return disc.size if disc else None
             if f.kind == "rom":
                 return f.size
             # Only zips are read for their data here (hashing.payloads); 7z is not compared.
@@ -916,6 +972,10 @@ class Scanner:
             if f.rel_path.lower().endswith((CHD_SUFFIX, RVZ_SUFFIX)):
                 # Their key names the disc already (a CHD's is its header's SHA1).
                 keys[f.rel_path] = (size, "")
+                continue
+            if f.rel_path.lower().endswith(self._wua_suffix):
+                # The recorded disc's SHA-1 decides already.
+                keys[f.rel_path] = (size, found.discs[f.rel_path].sha1)
                 continue
             start = found.cache.get(
                 f, probe, lambda f=f: probe_sha1(self.settings, root / f.rel_path, rom_extensions)
@@ -1320,6 +1380,8 @@ class Found:
     cards: dict[str, tuple] = field(default_factory=dict)
     # rel_path -> whether its content archives are the ones titledb lists (title IDs)
     content_checks: dict[str, str] = field(default_factory=dict)
+    # rel_path -> the disc checksums its conversion recorded (Wii U .wua)
+    discs: dict[str, ContentHash] = field(default_factory=dict)
     # What earlier scans read from unchanged files; this scan's reads are added to it.
     cache: FileCache = field(default_factory=lambda: FileCache(None, ""))
 

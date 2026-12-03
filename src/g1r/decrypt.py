@@ -123,6 +123,14 @@ def wiiu_keys(settings: Settings) -> list[bytes]:
         return []
 
 
+def wiiu_common_key(settings: Settings) -> bytes | None:
+    """The stored Wii U common key, or None without one."""
+    try:
+        return _path(settings, WIIU_COMMON_KEY).read_bytes()
+    except OSError:
+        return None
+
+
 def _write_private(settings: Settings, path: Path, data: bytes) -> None:
     write_private(path, data, settings.decryption.file_mode)
 
