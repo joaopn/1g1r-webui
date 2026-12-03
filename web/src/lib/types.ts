@@ -597,6 +597,16 @@ export type Conversion = {
   rows: ConversionRow[];
   /** Flagged, or failed in the last conversion: moved to discarded/ in one go. */
   cannot_convert: string[];
+  /** The set's disc keys subfolder; null when its platform keeps no disc keys. */
+  keys_folder: KeysFolder | null;
+};
+
+export type KeysFolder = {
+  name: string;
+  /** Whether the subfolder is in the set. */
+  present: boolean;
+  /** Disc keys found in it. */
+  keys: number;
 };
 
 export type LookupStatus =

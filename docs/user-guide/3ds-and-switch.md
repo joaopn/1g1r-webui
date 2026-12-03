@@ -24,13 +24,13 @@ A Wii U set holds Redump's discs as they download: each disc a zipped `.wux` (or
 |---|---|
 | Wii U common key | needed; added once, as 16 bytes or 32 hex characters, and checked |
 | keys.txt | optional, Cemu's list of disc keys: a disc without a key file uses the key that opens it |
-| Download keys.txt | a keys.txt made from the set's `keys/` files |
+| Keys subfolder | whether the set has `keys/`, how many disc keys it holds, and Download keys.txt: a keys.txt made from them |
 
 **Convert** unzips the disc to a work folder, takes the whole disc's checksums (about a minute for a small disc, longer for bigger games), decrypts it with the disc key and the common key (every file is checked against the hashes the disc carries), packs it as `.wua`, then reads the `.wua` back and compares. It needs free space for the unzipped disc, the decrypted game, the `.wua` and its read-back at once.
 
 It is one-way: a `.wua` cannot be turned back into the disc. The original zip goes to `discarded/<set>/originals/` and is restored with one click (unless delete originals is on).
 
-A disc without the common key or its disc key is flagged with what is missing. Scan waits until it is converted or moved to `discarded/` from the same tab.
+A disc without the common key or its disc key is flagged, with what is missing in its Becomes cell. Scan waits until it is converted or moved to `discarded/` from the same tab.
 
 **Wii U list.** Each conversion adds a row to the app's Wii U list: the disc's size, CRC32, MD5 and SHA-1 (what Redump's DAT lists), the checksum of the game folder, and the `.wua`'s size and SHA-1. The list belongs to the app, not to a set: it stays when a set is removed. Converting the same disc again gives the same `.wua`.
 

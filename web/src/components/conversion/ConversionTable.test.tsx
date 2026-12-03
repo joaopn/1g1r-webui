@@ -41,7 +41,7 @@ test("the quick views narrow the list, with counts", async () => {
   expect(within(bar).getByText("To convert").parentElement).toHaveTextContent("1");
   await userEvent.click(within(bar).getByRole("radio", { name: /Flagged/ }));
   expect(files()).toEqual(["Two.zip"]);
-  expect(screen.getByText("2 ROM files in one archive")).toBeInTheDocument();
+  expect(screen.getAllByText("2 ROM files in one archive").length).toBeGreaterThan(0);
 });
 
 test("search and sorting by file", async () => {
@@ -96,4 +96,17 @@ test("a flagged row can be moved to discarded/, a proposed one converted", async
   const wrap = screen.getByTestId("conversion-Bare (Europe).nes");
   expect(within(wrap).queryByRole("button", { name: /to discarded/ })).toBeNull();
   expect(within(wrap).getByRole("button", { name: /Convert/ })).toBeInTheDocument();
+});
+
+test("a flagged row shows its reason where its output would be, the whole text on hover", () => {
+  renderTable();
+  const flagged = screen.getByTestId("conversion-Two.zip");
+  const reason = within(flagged).getAllByText("2 ROM files in one archive")[0];
+  expect(reason).toHaveClass("line-clamp-2", "text-status-warn");
+  expect(reason.parentElement).toHaveAttribute("title", "2 ROM files in one archive");
+  // The cell sits in the Becomes column: the reason shows there and in the Note column.
+  const header = screen.getAllByTestId(/^header-/).map((h) => h.dataset.testid);
+  const cells = [...(reason.parentElement?.parentElement?.children ?? [])];
+  expect(header[cells.indexOf(reason.parentElement as Element)]).toBe("header-output");
+  expect(within(flagged).getAllByText("2 ROM files in one archive")).toHaveLength(2);
 });

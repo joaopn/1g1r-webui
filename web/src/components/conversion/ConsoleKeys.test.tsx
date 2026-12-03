@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { queryClient } from "@/lib/queries";
-import type { KeyStatus } from "@/lib/types";
+import type { KeyStatus, KeysFolder } from "@/lib/types";
 import { ConsoleKeys } from "./ConsoleKeys";
 
 const NONE: KeyStatus = {
@@ -12,6 +12,8 @@ const NONE: KeyStatus = {
   wiiu_common_key: false,
   wiiu_keys: null,
 };
+
+const KEYS_FOLDER: KeysFolder = { name: "keys", present: true, keys: 516 };
 
 /** A file's text (jsdom's File has no text()). */
 function readText(blob: Blob): Promise<string> {
@@ -25,7 +27,11 @@ function readText(blob: Blob): Promise<string> {
 function renderKeys(
   status: KeyStatus,
   after: KeyStatus,
-  { label = "3ds", kinds = ["boot9", "seeddb"], discKeys = false } = {},
+  {
+    label = "3ds",
+    kinds = ["boot9", "seeddb"],
+    keysFolder = null,
+  }: { label?: string; kinds?: string[]; keysFolder?: KeysFolder | null } = {},
 ) {
   const calls: { url: string; init?: RequestInit }[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
@@ -36,7 +42,7 @@ function renderKeys(
   queryClient.clear();
   render(
     <QueryClientProvider client={queryClient}>
-      <ConsoleKeys label={label} kinds={kinds} discKeys={discKeys} />
+      <ConsoleKeys label={label} kinds={kinds} keysFolder={keysFolder} />
     </QueryClientProvider>,
   );
   return calls;
@@ -69,10 +75,13 @@ test("a Wii U set offers its two keys and its disc keys as keys.txt, never a 3DS
   const calls = renderKeys(
     { ...NONE, wiiu_keys: 2 },
     { ...NONE, wiiu_common_key: true, wiiu_keys: 2 },
-    { label: "wiiu", kinds: ["wiiu_common_key", "wiiu_keys"], discKeys: true },
+    { label: "wiiu", kinds: ["wiiu_common_key", "wiiu_keys"], keysFolder: KEYS_FOLDER },
   );
   expect(await screen.findByText(/2 keys/)).toBeInTheDocument();
   expect(screen.queryByText("boot9")).not.toBeInTheDocument();
+  expect(screen.getByTestId("keys-folder")).toHaveTextContent(
+    "Keys subfolder keys/ · 516 disc keys found · Download keys.txt",
+  );
   const link = screen.getByRole("link", { name: "Download keys.txt" });
   expect(link.getAttribute("href")).toBe("/api/folders/wiiu/wiiu-keys.txt");
   const file = new File([new Uint8Array(16)], "common.bin");
@@ -86,7 +95,7 @@ test("the Wii U common key can be pasted, is sent as the upload and cleared afte
   const calls = renderKeys(
     NONE,
     { ...NONE, wiiu_common_key: true },
-    { label: "wiiu", kinds: ["wiiu_common_key", "wiiu_keys"], discKeys: true },
+    { label: "wiiu", kinds: ["wiiu_common_key", "wiiu_keys"], keysFolder: KEYS_FOLDER },
   );
   const field = await screen.findByLabelText("Wii U common key text");
   expect(field).toHaveAttribute("type", "password");
@@ -110,4 +119,16 @@ test("3DS keys have no paste field", async () => {
   expect(await screen.findByLabelText("boot9 file")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
   expect(screen.queryByPlaceholderText(/Paste/)).not.toBeInTheDocument();
+});
+
+test("a set without its keys subfolder says how to make it, with no download", async () => {
+  renderKeys(NONE, NONE, {
+    label: "wiiu",
+    kinds: ["wiiu_common_key", "wiiu_keys"],
+    keysFolder: { name: "keys", present: false, keys: 0 },
+  });
+  expect(await screen.findByTestId("keys-folder")).toHaveTextContent(
+    "Keys subfolder keys/ · not found in this set: create it and put each disc's zipped key there, named like the disc",
+  );
+  expect(screen.queryByRole("link", { name: "Download keys.txt" })).not.toBeInTheDocument();
 });

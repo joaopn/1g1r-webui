@@ -72,7 +72,7 @@ export function FolderConversionPage() {
         <ConsoleKeys
           label={label}
           kinds={meta.data.platforms[f.platform].console_keys}
-          discKeys={meta.data.platforms[f.platform].disc_keys}
+          keysFolder={conversion.data?.keys_folder}
         />
       ) : null}
 

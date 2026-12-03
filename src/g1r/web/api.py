@@ -1903,6 +1903,22 @@ def build_router(
 
     # Conversion --------------------------------------------------------------------
 
+    def keys_folder_of(folder: FolderEntry) -> dict | None:
+        """The set's disc keys subfolder (name, whether it is there, keys found in it), or
+        None when its platform keeps no disc keys."""
+        name = settings.platforms.profiles[folder.platform].disc_keys_dir
+        if name is None:
+            return None
+        try:
+            root = mounts.resolve(settings, folder.mount, folder.path)
+        except mounts.FolderPathError:
+            return {"name": name, "present": False, "keys": 0}
+        return {
+            "name": name,
+            "present": (root / name).is_dir(),
+            "keys": len(disc_keys.set_keys(settings, folder.platform, root)),
+        }
+
     @router.get("/folders/{label}/conversion")
     def folder_conversion(label: str, conn: Conn):
         folder = folder_or_404(label)
@@ -1914,6 +1930,7 @@ def build_router(
             "cannot_convert": conversion.cannot_convert(
                 found, journal.failed_conversions(conn, label)
             ),
+            "keys_folder": keys_folder_of(folder),
         }
 
     @router.put("/folders/{label}/conversion")

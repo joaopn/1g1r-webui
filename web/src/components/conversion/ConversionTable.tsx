@@ -100,13 +100,18 @@ export function ConversionTable({
         label: "Becomes",
         sortValue: (r) => (r.output ?? "").toLowerCase(),
         render: (r) =>
-          r.output ? (
+          r.status === "flagged" ? (
+            // Why it cannot be converted, where its output would be.
+            <span className="line-clamp-2 whitespace-normal break-words text-status-warn text-xs">
+              {r.note}
+            </span>
+          ) : r.output ? (
             <span className="flex min-w-0 items-center gap-1">
               <ArrowRight className="size-3 shrink-0 text-primary" aria-hidden="true" />
               <span className="truncate">{r.output}</span>
             </span>
           ) : null,
-        title: (r) => r.verify ?? undefined,
+        title: (r) => (r.status === "flagged" ? r.note || undefined : (r.verify ?? undefined)),
       },
       {
         id: "size",

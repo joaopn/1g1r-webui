@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { ApiError, api, upload } from "@/lib/api";
 import { formatCount } from "@/lib/format";
 import { invalidateFolder, keys, queryClient, useConsoleKeys } from "@/lib/queries";
-import type { KeyStatus } from "@/lib/types";
+import type { KeyStatus, KeysFolder } from "@/lib/types";
 
 const errorText = (err: unknown) => (err instanceof ApiError ? err.message : String(err));
 
@@ -193,16 +193,16 @@ const INTROS: Record<string, string> = {
 };
 
 /** The console keys a platform's conversion needs (`kinds`, from the platform's meta), added
- * here and kept in the app's data folder. `discKeys`: the set keeps each disc's key in a
- * subfolder, offered as one keys.txt download. */
+ * here and kept in the app's data folder. `keysFolder`: the subfolder where the set keeps
+ * each disc's key, with the keys found in it offered as one keys.txt download. */
 export function ConsoleKeys({
   label,
   kinds,
-  discKeys = false,
+  keysFolder = null,
 }: {
   label: string;
   kinds: string[];
-  discKeys?: boolean;
+  keysFolder?: KeysFolder | null;
 }) {
   const status = useConsoleKeys();
   const data = status.data;
@@ -214,18 +214,29 @@ export function ConsoleKeys({
         Console keys
       </h2>
       {intro ? <p className="mt-1 text-muted-foreground text-sm">{intro}</p> : null}
-      {discKeys ? (
-        <p className="mt-1 text-sm">
-          <a
-            href={`/api/folders/${encodeURIComponent(label)}/wiiu-keys.txt`}
-            download="keys.txt"
-            className="underline underline-offset-2"
-          >
-            Download keys.txt
-          </a>{" "}
-          <span className="text-muted-foreground">
-            · the disc keys in this folder's keys subfolder
-          </span>
+      {keysFolder ? (
+        <p className="mt-1 text-sm" data-testid="keys-folder">
+          Keys subfolder <code className="text-xs">{keysFolder.name}/</code>{" "}
+          {keysFolder.present ? (
+            <>
+              <span className="text-muted-foreground">
+                · {formatCount(keysFolder.keys)} {keysFolder.keys === 1 ? "disc key" : "disc keys"}{" "}
+                found ·
+              </span>{" "}
+              <a
+                href={`/api/folders/${encodeURIComponent(label)}/wiiu-keys.txt`}
+                download="keys.txt"
+                className="underline underline-offset-2"
+              >
+                Download keys.txt
+              </a>
+            </>
+          ) : (
+            <span className="text-muted-foreground">
+              · not found in this set: create it and put each disc's zipped key there, named like
+              the disc
+            </span>
+          )}
         </p>
       ) : null}
       {data ? (

@@ -197,3 +197,20 @@ def test_only_sets_with_disc_keys_offer_keys_txt(wiiu):
     assert client.get("/api/folders/none/wiiu-keys.txt").status_code == HTTPStatus.NOT_FOUND
     # A Wii U set without a keys folder yet: only the first line.
     assert client.get("/api/folders/wiiu/wiiu-keys.txt").text.count("\n") == 1
+
+
+def test_the_conversion_page_reports_the_keys_folder(wiiu):
+    client, folder = wiiu
+
+    def keys_folder(label):
+        return client.get(f"/api/folders/{label}/conversion").json()["keys_folder"]
+
+    assert keys_folder("wiiu") == {"name": "keys", "present": False, "keys": 0}
+    assert keys_folder("nes") is None
+    keys = folder / "keys"
+    keys.mkdir()
+    assert keys_folder("wiiu") == {"name": "keys", "present": True, "keys": 0}
+    (keys / "A Game (USA).key").write_bytes(os.urandom(KEY_BYTES))
+    zip_of(keys / "B Game (Europe).zip", {"B Game (Europe).key": os.urandom(KEY_BYTES)})
+    (keys / "C Broken.key").write_bytes(os.urandom(KEY_BYTES + 1))
+    assert keys_folder("wiiu") == {"name": "keys", "present": True, "keys": 2}
