@@ -13,15 +13,18 @@ RUN npx biome ci . && npx tsc --noEmit && npx vitest run && npm run build
 # --- ZArchive (Cemu's .wua tool, MIT-0), built from its tagged source: `zarchive <folder>
 # <file>` packs, `zarchive <file> <folder>` extracts. It has no version flag, so the pinned
 # version is written next to the binary. Only the binary, its LICENSE and VERSION leave here.
+# Its packer is patched to add files in sorted path order, so a folder always packs to the same bytes.
 FROM debian:trixie-slim AS zarchive-build
 ARG ZARCHIVE_VERSION=v0.1.2
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      cmake g++ make libzstd-dev pkg-config curl ca-certificates \
+      cmake g++ make libzstd-dev pkg-config curl ca-certificates patch \
  && rm -rf /var/lib/apt/lists/*
+COPY docker/zarchive-sorted-pack.patch /tmp/zarchive.patch
 RUN mkdir -p /src /out \
  && curl -fsSL "https://github.com/Exzap/ZArchive/archive/refs/tags/${ZARCHIVE_VERSION}.tar.gz" \
       | tar -xz -C /src --strip-components=1 \
+ && patch -p1 --forward -d /src < /tmp/zarchive.patch \
  && cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release \
  && cmake --build /build --parallel \
  && cp /build/zarchive /src/LICENSE /out/ \

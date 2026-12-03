@@ -1,0 +1,26 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -6,6 +6,7 @@
+ #include <filesystem>
+ #include <cassert>
+ #include <optional>
++#include <algorithm>
+ 
+ #include <stdio.h>
+ 
+@@ -146,9 +147,14 @@
+ 	ZArchiveWriter zWriter(_pack_NewOutputFile, _pack_WriteOutputData, &packContext);
+ 	if (packContext.hasError)
+ 		return -16;
++	// collect the entries and add them in sorted path order, so the output does not depend on the directory listing order
++	std::vector<std::pair<std::string, fs::directory_entry>> entries;
+ 	for (auto const& dirEntry : fs::recursive_directory_iterator(inputDirectory))
++		entries.emplace_back(fs::relative(dirEntry.path(), inputDirectory, ec).generic_string(), dirEntry);
++	std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
++	for (auto const& [sortKey, dirEntry] : entries)
+ 	{
+-		fs::path pathEntry = fs::relative(dirEntry.path(), inputDirectory, ec);
++		fs::path pathEntry = sortKey;
+ 		if (dirEntry.is_directory())
+ 		{
+ 			if (!zWriter.MakeDir(pathEntry.generic_string().c_str(), false))

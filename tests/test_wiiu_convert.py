@@ -335,19 +335,40 @@ def test_a_damaged_disc_fails_and_leaves_its_original(wiiu_set, disc):
 def test_the_real_zarchive_packs_the_same_folder_into_the_same_file(make_settings, tmp_path):
     settings = make_settings()
     tool = converter.Converter(settings)
-    tree = tmp_path / "title"
-    files = {"0005000010abc000_v32/code/app.xml": b"<app/>", "0005000010abc000_v32/meta/a": b""}
-    for name, data in files.items():
-        (tree / name).parent.mkdir(parents=True, exist_ok=True)
-        (tree / name).write_bytes(data)
-    (tree / "0005000010abc000_v32" / "content").mkdir()
-    for name in ("a.wua", "b.wua"):
-        tool._zarchive(tree, tmp_path / name, 1, "pack")
+    # Neither sorted nor reverse-sorted, so no listing order happens to match either way.
+    files = {
+        "title/meta/zeta.xml": b"<zeta/>",
+        "title/code/app.rpx": b"rpx",
+        "title/content/b.bin": b"b" * 3,
+        "title/meta/alpha.xml": b"<alpha/>",
+        "title/content/a.bin": b"a" * 5,
+        "title/code/Zfirst.rpl": b"rpl",
+        "title/content/sub/c.bin": b"",
+        "title/meta/middle.xml": b"<middle/>",
+    }
+    trees = []
+    for name, order in (("one", list(files)), ("two", list(reversed(files)))):
+        for path in order:
+            (tmp_path / name / path).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name / path).write_bytes(files[path])
+        (tmp_path / name / "title" / "empty").mkdir()
+        trees.append(tmp_path / name)
+    for tree, packed in zip(trees, ("a.wua", "b.wua"), strict=True):
+        tool._zarchive(tree, tmp_path / packed, 1, "pack")
     assert (tmp_path / "a.wua").read_bytes() == (tmp_path / "b.wua").read_bytes()
+    # The packer adds the files in sorted path order, whatever order the folder lists them in.
+    shown = subprocess.run(
+        [settings.zarchive.binary, str(trees[0]), str(tmp_path / "c.wua")],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    added = [line.removeprefix("Adding ") for line in shown if line.startswith("Adding ")]
+    assert added == sorted(files)
     with pytest.raises(moves.MoveError, match="already exists"):
-        tool._zarchive(tree, tmp_path / "a.wua", 1, "pack")
+        tool._zarchive(trees[0], tmp_path / "a.wua", 1, "pack")
     tool._zarchive(tmp_path / "a.wua", tmp_path / "back", 1, "extract")
-    assert tool._tree(tmp_path / "back") == tool._tree(tree)
+    assert tool._tree(tmp_path / "back") == tool._tree(trees[0])
 
 
 # Identifying a .wua by its recorded disc ---------------------------------------------
