@@ -243,7 +243,7 @@ def _crc_index(dat: Dat) -> dict[tuple[str, int], set[str]]:
     return index
 
 
-def _disc_index(dat: Dat) -> dict[tuple[str, int], set[str]]:
+def disc_index(dat: Dat) -> dict[tuple[str, int], set[str]]:
     """Games by (SHA-1, size) of each ROM that has a SHA-1, else by (CRC32, size)."""
     index: dict[tuple[str, int], set[str]] = {}
     for game in dat.games:
@@ -804,7 +804,7 @@ class Scanner:
         recorded = [f for f in unmatched() if f.rel_path in found.discs]
         if recorded:
             # A .wua (Wii U), which igir cannot read: its disc, from the Wii U list.
-            index = _disc_index(dat)
+            index = disc_index(dat)
             for f in progress.each(f"Matching Wii U discs{named}", recorded):
                 disc = found.discs[f.rel_path]
                 games = index.get((disc.sha1, disc.size), set())

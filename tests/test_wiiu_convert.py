@@ -630,3 +630,42 @@ def test_a_renamed_discarded_and_restored_wua_is_still_identified(wiiu_set, sett
         "game-eu.wua": "Game (Europe)",
     }
     assert wiiu_set.igir == []
+
+
+def test_the_wiiu_list_downloads_as_csv_named_from_the_redump_dat(wiiu_set, settings):
+    client = wiiu_set.client
+    known, other = os.urandom(len(SYSTEM)), os.urandom(len(SYSTEM) + 1)
+    # The list's rows (as the table holds them), each as a CSV line without its name.
+    lines = {}
+    with connect(settings) as conn:
+        for image in (known, other):
+            folder_sha1, wua_sha1 = os.urandom(SHA1_BYTES).hex(), os.urandom(SHA1_BYTES).hex()
+            size, crc32, md5, sha1 = digests_of(image)
+            conn.execute(
+                "INSERT INTO wiiu_list VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (folder_sha1, size, crc32, md5, sha1, size + 1, wua_sha1),
+            )
+            lines[image] = f"{size},{crc32},{md5},{sha1},{folder_sha1},{size + 1},{wua_sha1}"
+    header = "name,disc_size,disc_crc32,disc_md5,disc_sha1,folder_sha1,wua_size,wua_sha1"
+    by_sha1 = sorted((known, other), key=lambda image: hashlib.sha1(image).hexdigest())
+
+    got = client.get("/api/wiiu/list.csv")
+    assert got.status_code == HTTPStatus.OK
+    assert got.headers["content-disposition"] == 'attachment; filename="wiiu-list.csv"'
+    assert got.headers["content-type"].startswith("text/csv")
+    # Without a Redump DAT every name is empty: rows by the disc's SHA-1.
+    assert got.text.splitlines() == [header, *(f",{lines[image]}" for image in by_sha1)]
+
+    with connect(settings) as conn:
+        registry = DatRegistry(settings, LibraryStore(settings), lambda url: b"")
+        dat = dat_of({"Game (USA)": known})
+        registry.add(conn, "wiiu", dat, source="redump", origin=None, original_name="wiiu.dat")
+    # The disc in the DAT gets the game's name and comes first; the other stays unnamed.
+    assert client.get("/api/wiiu/list.csv").text.splitlines() == [
+        header,
+        f"Game (USA),{lines[known]}",
+        f",{lines[other]}",
+    ]
+    platforms = client.get("/api/meta").json()["platforms"]
+    assert platforms["wiiu"]["wiiu_list"] is True
+    assert not all(p["wiiu_list"] for p in platforms.values())

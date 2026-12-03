@@ -1284,6 +1284,10 @@ wiiu_keys:
   export_file: keys.txt
   export_header: "# Wii U disc keys (Cemu keys.txt), from the set's keys folder"
   export_line: "{key}  # {name}"
+  # The Wii U list (every disc the app converted to .wua) as a CSV download on Platform
+  # DATs, each disc named from the Redump DAT (several games: their names joined so).
+  list_export_file: wiiu-list.csv
+  list_export_names_join: " / "
 
 # Switch content archives (NCA), read with the user's own prod.keys (added on a Switch set's
 # Updates tab, kept in decryption.keys_dir): the content metadata of an NSP/NSZ without a

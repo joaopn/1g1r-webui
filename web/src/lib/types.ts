@@ -14,6 +14,8 @@ export type Platform = {
   console_keys: string[];
   /** Its sets keep each disc's key in a subfolder (downloadable as keys.txt). */
   disc_keys: boolean;
+  /** Converted to .wua: its converted discs are in the Wii U list (downloadable as CSV). */
+  wiiu_list: boolean;
 };
 
 /** Which console keys are stored (never the keys): boot9 there, and seeddb's seed count.

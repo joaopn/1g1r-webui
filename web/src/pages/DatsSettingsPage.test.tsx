@@ -9,6 +9,10 @@ import { DatsSettingsPage } from "./SettingsPages";
 
 const MULTI: Meta = {
   ...META,
+  platforms: {
+    ...META.platforms,
+    wiiu: { ...META.platforms.nes, name: "Wii U", short: "WiiU", wiiu_list: true },
+  },
   dat_sources: {
     ...META.dat_sources,
     nointro: {
@@ -87,6 +91,7 @@ function renderPage() {
             row("switch", [version(5, "switch", "titledb:US.en")]),
             row("psx", []),
             row("psp", []),
+            row("wiiu", []),
             { ...row("snes", []), folders: [] },
           ]
         : url.endsWith("/titledb/files")
@@ -179,4 +184,12 @@ test("only platforms with a set are listed until All platforms is ticked", async
   expect(screen.queryByTestId("dats-snes")).toBeNull();
   await userEvent.click(toggle);
   expect(screen.getByTestId("dats-snes")).toBeInTheDocument();
+});
+
+test("Wii U: its row offers the WUA list as a CSV download, no other row does", async () => {
+  renderPage();
+  const wiiu = await screen.findByTestId("dats-wiiu");
+  const link = within(wiiu).getByRole("link", { name: "Download WUA list" });
+  expect(link).toHaveAttribute("href", "/api/wiiu/list.csv");
+  expect(screen.getAllByRole("link", { name: "Download WUA list" })).toHaveLength(1);
 });

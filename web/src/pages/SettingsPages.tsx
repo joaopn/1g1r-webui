@@ -304,6 +304,16 @@ function DatRowView({ row, meta }: { row: DatRow; meta: Meta }) {
             />
           </div>
           {row.titledb ? <TitledbDownloads row={row} meta={meta} /> : null}
+          {platform?.wiiu_list ? (
+            <p className="mt-2">
+              <a href="/api/wiiu/list.csv" download className="underline underline-offset-2">
+                Download WUA list
+              </a>{" "}
+              <span className="text-muted-foreground">
+                · the discs this app converted, with their checksums
+              </span>
+            </p>
+          ) : null}
         </div>
       </div>
     </details>

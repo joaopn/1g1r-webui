@@ -126,6 +126,7 @@ export const META: Meta = {
       decrypts: false,
       console_keys: [],
       disc_keys: false,
+      wiiu_list: false,
     },
     gb: {
       name: "Game Boy",
@@ -138,6 +139,7 @@ export const META: Meta = {
       decrypts: false,
       console_keys: [],
       disc_keys: false,
+      wiiu_list: false,
     },
   },
   targets: {

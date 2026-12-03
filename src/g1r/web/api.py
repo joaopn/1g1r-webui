@@ -1,6 +1,8 @@
 """The JSON API the web app talks to. Every route is read-only towards ROM folders."""
 
+import csv
 import hashlib
+import io
 import json
 import re
 import sqlite3
@@ -50,6 +52,19 @@ from g1r.ranking import LABELS as RANKING_LABELS
 LOOKUP_LABELS = {HASHEOUS: "Hasheous"}
 
 _LABEL_UNSAFE = re.compile(r"[^a-z0-9._-]+")
+
+
+# The Wii U list download's columns, in order.
+WIIU_LIST_COLUMNS = (
+    "name",
+    "disc_size",
+    "disc_crc32",
+    "disc_md5",
+    "disc_sha1",
+    "folder_sha1",
+    "wua_size",
+    "wua_sha1",
+)
 
 
 def suggest_label(path: str) -> str:
@@ -529,6 +544,13 @@ def build_router(
             root=folder_on_disk(folder),
         )
 
+    def makes_wua(profile) -> bool:
+        """The platform is converted to .wua: each disc converted adds a Wii U list row."""
+        return any(
+            settings.platforms.targets[t].produces == settings.wiiu.archive_extension
+            for t in profile.targets
+        )
+
     # Meta ------------------------------------------------------------------------
 
     @router.get("/meta")
@@ -550,6 +572,8 @@ def build_router(
                     "console_keys": p.console_keys,
                     # Its sets keep each disc's key in a subfolder (offered as keys.txt).
                     "disc_keys": p.disc_keys_dir is not None,
+                    # Converted to .wua: its discs are in the Wii U list (a CSV download).
+                    "wiiu_list": makes_wua(p),
                 }
                 for pid, p in platforms.items()
             },
@@ -2379,6 +2403,45 @@ def build_router(
             disc_keys.export_text(settings, found),
             headers={
                 "Content-Disposition": (f'attachment; filename="{settings.wiiu_keys.export_file}"')
+            },
+        )
+
+    @router.get("/wiiu/list.csv")
+    def wiiu_list_csv(conn: Conn):
+        """The Wii U list as CSV, one row per disc the app converted, each named from the
+        Redump DAT of the platform (left empty without that DAT or a game in it)."""
+        library = store.load()
+        indexes = [
+            scanner.disc_index(registry.load(e.version))
+            for platform, profile in platforms.items()
+            if makes_wua(profile)
+            for e in registry.entries(conn, library, platform)
+            if e.id == profile.dat_family and e.version is not None
+        ]
+        rows: list[tuple[tuple, tuple]] = []
+        for disc_size, crc32, md5, sha1, folder_sha1, wua_size, wua_sha1 in conn.execute(
+            "SELECT disc_size, disc_crc32, disc_md5, disc_sha1, folder_sha1, wua_size, "
+            "wua_sha1 FROM wiiu_list"
+        ):
+            names: set[str] = set()
+            for index in indexes:
+                names |= index.get((sha1, disc_size), set()) | index.get((crc32, disc_size), set())
+            name = settings.wiiu_keys.list_export_names_join.join(sorted(names))
+            # Named discs first, by name; then the rest; equal names by the disc's SHA-1.
+            order = (not name, name, sha1)
+            row = (name, disc_size, crc32, md5, sha1, folder_sha1, wua_size, wua_sha1)
+            rows.append((order, row))
+        text = io.StringIO()
+        writer = csv.writer(text, lineterminator="\n")
+        writer.writerow(WIIU_LIST_COLUMNS)
+        writer.writerows(row for _, row in sorted(rows))
+        return PlainTextResponse(
+            text.getvalue(),
+            media_type="text/csv",
+            headers={
+                "Content-Disposition": (
+                    f'attachment; filename="{settings.wiiu_keys.list_export_file}"'
+                )
             },
         )
 

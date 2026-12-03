@@ -32,7 +32,11 @@ It is one-way: a `.wua` cannot be turned back into the disc. The original zip go
 
 A disc without the common key or its disc key is flagged with what is missing. Scan waits until it is converted or moved to `discarded/` from the same tab.
 
-**Scan** identifies each `.wua` by the disc checksums recorded at conversion, against Redump's Wii U DAT. 1G1R works as on other Redump platforms. A `.wua` made outside the app (in Cemu, for example) has no record: it stays unmatched ("no disc checksum recorded (converted outside the app)") and can be matched by hand.
+**Wii U list.** Each conversion adds a row to the app's Wii U list: the disc's size, CRC32, MD5 and SHA-1 (what Redump's DAT lists), the checksum of the game folder, and the `.wua`'s size and SHA-1. The list belongs to the app, not to a set: it stays when a set is removed. Converting the same disc again gives the same `.wua`.
+
+**Scan** identifies each `.wua` through the list, against Redump's Wii U DAT: by the `.wua`'s own checksum, else by the checksum of the game folder it holds. A `.wua` made by Cemu or another tool is identified if this app converted the same disc before: it is unpacked once to read it, beside it, which needs free space for the game. Otherwise it stays unmatched ("not in the Wii U list (its disc was never converted here)") and can be matched by hand. 1G1R works as on other Redump platforms.
+
+**Download WUA list** (Settings → Platform DATs, Wii U row) saves the list as a CSV file, one row per disc: the Redump name (from the Wii U Redump DAT at download time, empty without it), disc size, CRC32, MD5, SHA-1, folder checksum, `.wua` size and `.wua` SHA-1.
 
 Not supported: updates and DLC, `.wud` and `.iso` images, split dumps (`game_part1.wud`), a `.wux` inside a 7z.
 

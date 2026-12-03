@@ -68,7 +68,7 @@ flowchart TB
 | 7-Zip | listing and unpacking archives |
 | Retool clone lists | which DAT entries are versions of one game |
 | pyctr | 3DS decryption with the user's own keys |
-| ZArchive | Wii U `.wua` packing, and extracting it again for the check (the Wii U decryption is the app's own Python) |
+| ZArchive | Wii U `.wua` packing (patched to add files in sorted path order, so a folder always packs to the same bytes), and extracting it again for the check or to read a `.wua` made elsewhere (the Wii U decryption is the app's own Python) |
 | Hasheous | optional online lookup for files no DAT knows |
 
 `docker run --rm <image> tool-versions` prints the versions in an image.

@@ -20,7 +20,7 @@ Container settings are in `compose.yaml` or a `.env` next to it; everything else
 
 | Page | Holds |
 |---|---|
-| Platform DATs | each platform's DATs: download, upload, pick or pin a version, DAT order; No-Intro daily pack upload; Remove DATs |
+| Platform DATs | each platform's DATs: download, upload, pick or pin a version, DAT order; No-Intro daily pack upload; Remove DATs; Download WUA list (Wii U) |
 | Which DATs to use? | each source on or off for every platform |
 | Romset management | per set: target format (shared by the platform's sets), file name template, hide, remove; renaming Disabled / Recommended |
 | Online lookups | Hasheous on or off (off by default) |

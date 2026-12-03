@@ -46,14 +46,23 @@ Images already stripped of data (`.wbfs`, `.ciso`, NKit) are flagged and never c
 | disc checksums | the whole disc, read as the uncompressed image: size, CRC32, MD5, SHA-1 (what Redump's DAT lists) |
 | disc key | `keys/<disc name>.key` (bare or zipped alone), else the key of the uploaded `keys.txt` that opens the disc's partition table |
 | decrypt | the game partition into Cemu's title folder (`code/`, `content/`, `meta/`); the ticket's title key is opened with the common key. Hashed contents are checked block by block up to the TMD, the others whole against the TMD's SHA-1. A mismatch fails the conversion. The unzipped `.wux` is deleted |
-| pack | ZArchive packs the title folder as `.wua`; the decrypted files are deleted |
-| read back | ZArchive extracts the `.wua`; the folders and every file's size and SHA-1 must equal the decrypted ones |
+| pack | ZArchive packs the title folder as `.wua`, adding files in sorted path order; the decrypted files are deleted |
+| read back | ZArchive extracts the `.wua`; the folders and every file's size and SHA-1 must equal the decrypted ones; the folder checksum is read from this copy |
+| list | the disc checksums, the folder checksum and the `.wua`'s size and SHA-1 go into the Wii U list |
 
 The decryptor is the app's own Python (no external tool). Keys are never logged or shown. The run's free-space check counts the unzipped disc, the decrypted game, the `.wua` and the read-back together.
 
 **One-way.** A `.wua` holds only the game's decrypted files: the disc's encryption, its other partitions and its layout are gone, so the disc cannot be rebuilt from it. The original zip is kept in `discarded/<label>/originals/` (unless the set deletes originals).
 
-**Identified by the disc's checksums.** igir cannot read `.wux` or `.wua`, and a `.wua`'s own bytes are in no DAT. When the conversion settles, the disc checksums are recorded for the `.wua` in the `disc_checksum` table. The row follows the file through renames, outlives rescans, and is dropped when the conversion is restored. A Wii U Scan skips igir and matches each DAT against the recorded SHA-1 and size (else CRC32 and size); duplicates are compared by the recorded SHA-1. A `.wua` without a record (made outside the app) is unmatched, with "no disc checksum recorded (converted outside the app)", and is matched by hand.
+**The Wii U list.** igir cannot read `.wux` or `.wua`, and a `.wua`'s own bytes are in no DAT. When a conversion settles, it adds one row to the `wiiu_list` table: the disc's size, CRC32, MD5 and SHA-1, the folder checksum of the title folder, and the `.wua`'s size and SHA-1. The table belongs to the app, with no set and no path: renames, rescans, a restored conversion and a removed set leave it as it is. A disc converted again replaces its row.
+
+**Folder checksum.** One SHA-1 over the game folder's files in sorted order of their relative path, each fed as its path (UTF-8), a NUL, its size in decimal, a NUL, then its bytes. Folders are not part of it. It depends only on the files, so a `.wua` another tool packed from the same game holds a folder with the same checksum.
+
+**Identification.** A Wii U Scan skips igir. Each `.wua` is looked up in the list by its own size and SHA-1, then, if that finds nothing, by folder checksum: the `.wua` is unpacked once into a work folder beside it, the checksum of each folder at its root is read (a game, its update, its DLC; hidden folders are skipped), and the work folder is deleted. Both results are cached per file, so the next scan unpacks nothing. A `.wua` that cannot be unpacked is tried again by the next scan. The listed disc is matched against each DAT by SHA-1 and size (else CRC32 and size), and duplicates are compared by its SHA-1. A `.wua` not in the list is unmatched, with "not in the Wii U list (its disc was never converted here)", and is matched by hand.
+
+**Same disc, same file.** ZArchive's packer adds a folder's files in the order the filesystem lists them. The image builds it with a small patch that adds them in sorted path order, so the same folder always packs to the same bytes, and a disc converted again gives the same `.wua`.
+
+**Download.** `GET /api/wiiu/list.csv` (the Wii U row of Settings → Platform DATs) writes the list as CSV: `name,disc_size,disc_crc32,disc_md5,disc_sha1,folder_sha1,wua_size,wua_sha1`. The name is looked up at download time in the platform's active Redump DAT (several games joined with " / ", empty without a match or without the DAT). Named discs come first by name, then the rest; equal names by disc SHA-1.
 
 ## Runs
 

@@ -674,6 +674,10 @@ class WiiuKeysConfig(_Strict):
     export_file: str
     export_header: str
     export_line: str
+    # The Wii U list's CSV download: its file name, and what joins the names of several
+    # games one disc matches.
+    list_export_file: str
+    list_export_names_join: str
 
 
 class CsoConfig(_Strict):
