@@ -13,7 +13,8 @@ const errorText = (err: unknown) => (err instanceof ApiError ? err.message : Str
 
 type Kind = "boot9" | "seeddb" | "prod_keys" | "wiiu_common_key" | "wiiu_keys";
 
-/** One key file: whether it is there, and add / replace / remove buttons. */
+/** One key file: whether it is there, and add / replace / remove buttons. `compact` puts the
+ * title, the state and the help on one small line. */
 export function KeyRow({
   kind,
   title,
@@ -23,6 +24,7 @@ export function KeyRow({
   label,
   accept = ".bin",
   paste,
+  compact = false,
 }: {
   kind: Kind;
   title: string;
@@ -34,6 +36,7 @@ export function KeyRow({
   accept?: string;
   /** The placeholder of a field the key can be pasted in, for keys that are short text. */
   paste?: string;
+  compact?: boolean;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [pasted, setPasted] = useState("");
@@ -59,14 +62,26 @@ export function KeyRow({
     onError: (err) => toast.error(errorText(err)),
   });
   return (
-    <li className="flex flex-wrap items-center justify-between gap-3 py-2">
-      <div className="min-w-0">
-        <p className="font-medium">
+    <li
+      className={`flex flex-wrap items-center justify-between gap-3 ${compact ? "py-1" : "py-2"}`}
+    >
+      {compact ? (
+        <p className="min-w-0 text-sm">
           {title}{" "}
-          <span className={present ? "text-status-good" : "text-muted-foreground"}>· {detail}</span>
+          <span className={present ? "text-status-good" : "text-muted-foreground"}>· {detail}</span>{" "}
+          <span className="text-muted-foreground">· {help}</span>
         </p>
-        <p className="text-muted-foreground text-sm">{help}</p>
-      </div>
+      ) : (
+        <div className="min-w-0">
+          <p className="font-medium">
+            {title}{" "}
+            <span className={present ? "text-status-good" : "text-muted-foreground"}>
+              · {detail}
+            </span>
+          </p>
+          <p className="text-muted-foreground text-sm">{help}</p>
+        </div>
+      )}
       <div className="flex shrink-0 gap-2">
         {paste ? (
           <form
@@ -174,7 +189,7 @@ const ROWS: Record<
   wiiu_keys: (data) => ({
     kind: "wiiu_keys",
     title: "keys.txt",
-    help: "Cemu's keys.txt: one disc key per line.",
+    help: "Cemu's format, one disc key per line",
     present: data.wiiu_keys !== null,
     detail:
       data.wiiu_keys === null
@@ -183,6 +198,10 @@ const ROWS: Record<
     accept: ".txt",
   }),
 };
+
+/** Keys of single games, shown under Game keys with the set's keys subfolder rather than in
+ * the list of console keys. */
+const GAME_KEYS: string[] = ["wiiu_keys"];
 
 /** What the keys are for, by the first key the platform offers. */
 const INTROS: Record<string, string> = {
@@ -207,6 +226,9 @@ export function ConsoleKeys({
   const status = useConsoleKeys();
   const data = status.data;
   const intro = kinds.length > 0 ? INTROS[kinds[0]] : undefined;
+  const known = kinds.filter((kind) => kind in ROWS);
+  const consoleKinds = known.filter((kind) => !GAME_KEYS.includes(kind));
+  const gameKinds = known.filter((kind) => GAME_KEYS.includes(kind));
   return (
     <section className="rounded-lg border border-border bg-card px-4 py-3">
       <h2 className="flex items-center gap-2 font-semibold">
@@ -214,39 +236,51 @@ export function ConsoleKeys({
         Console keys
       </h2>
       {intro ? <p className="mt-1 text-muted-foreground text-sm">{intro}</p> : null}
-      {keysFolder ? (
-        <p className="mt-1 text-sm" data-testid="keys-folder">
-          Keys subfolder <code className="text-xs">{keysFolder.name}/</code>{" "}
-          {keysFolder.present ? (
-            <>
-              <span className="text-muted-foreground">
-                · {formatCount(keysFolder.keys)} {keysFolder.keys === 1 ? "disc key" : "disc keys"}{" "}
-                found ·
-              </span>{" "}
-              <a
-                href={`/api/folders/${encodeURIComponent(label)}/wiiu-keys.txt`}
-                download="keys.txt"
-                className="underline underline-offset-2"
-              >
-                Download keys.txt
-              </a>
-            </>
-          ) : (
-            <span className="text-muted-foreground">
-              · not found in this set: create it and put each disc's zipped key there, named like
-              the disc
-            </span>
-          )}
-        </p>
-      ) : null}
-      {data ? (
+      {data && consoleKinds.length > 0 ? (
         <ul className="mt-2 divide-y divide-border">
-          {kinds
-            .filter((kind) => kind in ROWS)
-            .map((kind) => (
-              <KeyRow key={kind} {...ROWS[kind](data)} label={label} />
-            ))}
+          {consoleKinds.map((kind) => (
+            <KeyRow key={kind} {...ROWS[kind](data)} label={label} />
+          ))}
         </ul>
+      ) : null}
+      {keysFolder || gameKinds.length > 0 ? (
+        <div className="mt-2 border-border border-t pt-3" data-testid="game-keys">
+          <h3 className="font-medium text-sm">Game keys</h3>
+          <ul className="mt-1">
+            {keysFolder ? (
+              <li className="flex min-h-8 items-center py-1">
+                <p className="text-sm" data-testid="keys-folder">
+                  Keys subfolder <code className="text-xs">{keysFolder.name}/</code>{" "}
+                  {keysFolder.present ? (
+                    <>
+                      <span className="text-muted-foreground">
+                        · {formatCount(keysFolder.keys)}{" "}
+                        {keysFolder.keys === 1 ? "disc key" : "disc keys"} found ·
+                      </span>{" "}
+                      <a
+                        href={`/api/folders/${encodeURIComponent(label)}/wiiu-keys.txt`}
+                        download="keys.txt"
+                        className="underline underline-offset-2"
+                      >
+                        Download keys.txt
+                      </a>
+                    </>
+                  ) : (
+                    <span className="text-muted-foreground">
+                      · not found in this set: create it and put each disc's zipped key there, named
+                      like the disc
+                    </span>
+                  )}
+                </p>
+              </li>
+            ) : null}
+            {data
+              ? gameKinds.map((kind) => (
+                  <KeyRow key={kind} {...ROWS[kind](data)} label={label} compact />
+                ))
+              : null}
+          </ul>
+        </div>
       ) : null}
     </section>
   );

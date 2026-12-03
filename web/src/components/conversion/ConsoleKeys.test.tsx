@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { queryClient } from "@/lib/queries";
 import type { KeyStatus, KeysFolder } from "@/lib/types";
@@ -114,11 +114,42 @@ test("the Wii U common key can be pasted, is sent as the upload and cleared afte
   expect(screen.queryByLabelText("keys.txt text")).not.toBeInTheDocument();
 });
 
-test("3DS keys have no paste field", async () => {
+test("3DS keys have no paste field and no Game keys section", async () => {
   renderKeys(NONE, NONE);
   expect(await screen.findByLabelText("boot9 file")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
   expect(screen.queryByPlaceholderText(/Paste/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Game keys" })).not.toBeInTheDocument();
+  expect(screen.queryByTestId("game-keys")).not.toBeInTheDocument();
+});
+
+test("a Wii U set lists its keys subfolder and keys.txt under Game keys, one line each", async () => {
+  const calls = renderKeys(
+    NONE,
+    { ...NONE, wiiu_keys: 3 },
+    { label: "wiiu", kinds: ["wiiu_common_key", "wiiu_keys"], keysFolder: KEYS_FOLDER },
+  );
+  await screen.findByLabelText("keys.txt file");
+  const section = screen.getByTestId("game-keys");
+  const heading = within(section).getByRole("heading", { name: "Game keys" });
+  const lines = within(section).getAllByRole("listitem");
+  expect(lines).toHaveLength(2);
+  // The heading comes first, then the subfolder line, then keys.txt.
+  expect(heading.compareDocumentPosition(lines[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(lines[0]).getByTestId("keys-folder")).toHaveTextContent(
+    "Keys subfolder keys/ · 516 disc keys found · Download keys.txt",
+  );
+  expect(lines[1]).toHaveTextContent("keys.txt · not added · Cemu's format, one disc key per line");
+  // The common key stays in the console keys above, outside the section.
+  expect(within(section).queryByLabelText("Wii U common key file")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Wii U common key file")).toBeInTheDocument();
+  await userEvent.click(within(lines[1]).getByRole("button", { name: "Add" }));
+  const file = new File(["0123456789abcdef0123456789abcdef"], "keys.txt");
+  await userEvent.upload(within(lines[1]).getByLabelText("keys.txt file"), file);
+  const sent = calls.find((c) => c.url.endsWith("/keys/wiiu_keys"));
+  expect(sent?.init?.method).toBe("POST");
+  expect(await within(section).findByText(/· 3 keys/)).toBeInTheDocument();
+  expect(within(section).getByRole("button", { name: "Replace" })).toBeInTheDocument();
 });
 
 test("a set without its keys subfolder says how to make it, with no download", async () => {
