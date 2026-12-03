@@ -48,4 +48,4 @@ A box on the Updates & DLC tab moves each game into its own folder, with `update
 
 **Updates are kept by 1G1R and cleaned on their own tab.** Some users keep older updates on purpose, so dropping them is a separate, optional step.
 
-In the user guide: [3DS and Switch](../user-guide/3ds-and-switch.md)
+In the user guide: [3DS, Switch and Wii U](../user-guide/3ds-and-switch.md)

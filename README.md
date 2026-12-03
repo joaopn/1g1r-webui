@@ -100,10 +100,10 @@ More in the [user guide](docs/user-guide/getting-started.md).
 
 ## Supported platforms
 
-Files can be bare or inside `.zip`/`.7z`. Anything not in the target format is converted first; what cannot be converted can be moved to `discarded/`. Targets can be changed per platform in Settings.
+Files can be bare or inside `.zip`/`.7z` (Wii U: `.zip` only). Anything not in the target format is converted first; what cannot be converted can be moved to `discarded/`. Targets can be changed per platform in Settings.
 
 <details>
-<summary>37 platforms</summary>
+<summary>38 platforms</summary>
 
 | Platform | Formats | Target | DAT |
 |---|---|---|---|
@@ -142,12 +142,13 @@ Files can be bare or inside `.zip`/`.7z`. Anything not in the target format is c
 | Super Nintendo | `sfc`, `smc` | zip | No-Intro |
 | Virtual Boy | `vb` | zip | No-Intro |
 | Wii | `rvz`, `iso`, `wbfs` | rvz | Redump, Non-Redump |
+| Wii U | `wux` (bare or zipped, with its disc key in `keys/`), `wua` | wua | Redump |
 | WonderSwan | `ws` | zip | No-Intro |
 | WonderSwan Color | `wsc` | zip | No-Intro |
 
 </details>
 
-Notes on some DATs and platforms: [DATs](docs/user-guide/dats.md), [3DS and Switch](docs/user-guide/3ds-and-switch.md).
+Notes on some DATs and platforms: [DATs](docs/user-guide/dats.md), [3DS, Switch and Wii U](docs/user-guide/3ds-and-switch.md).
 
 The app ships no ROMs and no console keys. Use dumps and keys from hardware you own.
 
@@ -161,6 +162,7 @@ The app ships no ROMs and no console keys. Use dumps and keys from hardware you 
 | 7-Zip 25.01 | unpacking archives |
 | [Retool](https://github.com/unexpectedpanda/retool) 2.4.9 clone lists | grouping versions of a game |
 | [pyctr](https://github.com/ihaveamac/pyctr) | 3DS decryption |
+| [ZArchive](https://github.com/Exzap/ZArchive) 0.1.2 | Wii U `.wua` packing |
 | No-Intro, Redump, FBNeo, TOSEC DATs | identification |
 | [Hasheous](https://hasheous.org) | optional lookup for files the DATs do not know |
 

@@ -24,7 +24,7 @@ Runs in Docker: see [Getting started](user-guide/getting-started.md).
 4. **[Renaming](user-guide/renaming.md)** — Naming templates and revert.
 5. **[DATs](user-guide/dats.md)** — Downloading, uploading and ordering DATs per platform; the extra sources.
 6. **[Discarded](user-guide/discarded.md)** — The `discarded/` folder, restoring files, deleting for good.
-7. **[3DS and Switch](user-guide/3ds-and-switch.md)** — Console keys, 3DS decryption, Switch title IDs, updates and DLC.
+7. **[3DS, Switch and Wii U](user-guide/3ds-and-switch.md)** — Console keys, 3DS decryption, Switch title IDs, updates and DLC, Wii U discs.
 8. **[Statistics](user-guide/statistics.md)** — How much of each DAT a set covers, and the missing games.
 9. **[Settings](user-guide/settings.md)** — `compose.yaml` settings, the Settings pages, and per-set options.
 

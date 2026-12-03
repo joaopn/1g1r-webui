@@ -44,6 +44,7 @@ flowchart TB
       SZ[7-Zip]
       RET[Retool clone lists]
       PY[pyctr: 3DS decrypt]
+      ZA[ZArchive: Wii U .wua]
     end
   end
   ROMS[(/roms and /mnt/*<br/>user's ROM folders)]
@@ -67,6 +68,7 @@ flowchart TB
 | 7-Zip | listing and unpacking archives |
 | Retool clone lists | which DAT entries are versions of one game |
 | pyctr | 3DS decryption with the user's own keys |
+| ZArchive | Wii U `.wua` packing, and extracting it again for the check (the Wii U decryption is the app's own Python) |
 | Hasheous | optional online lookup for files no DAT knows |
 
 `docker run --rm <image> tool-versions` prints the versions in an image.
@@ -79,7 +81,7 @@ flowchart TB
 | `/data/library.yaml` | sets, DAT choices, ranking, targets, every web UI setting | the web UI |
 | `/data/state.db` | scans, file cache, identities, journal, notifications, caches | the app |
 | `/data/dats/`, `/data/cache/` | DAT files, igir's per-folder cache | the app |
-| `/data/keys/` | boot9, seeddb, prod.keys uploaded in the UI | the web UI |
+| `/data/keys/` | boot9, seeddb, prod.keys, the Wii U common key and keys.txt uploaded in the UI | the web UI |
 | `defaults.yaml` (in the image) | every number, list and text the code uses | code changes only |
 
 Every setting a user can change, and its default: [Settings](../user-guide/settings.md) in the user guide.

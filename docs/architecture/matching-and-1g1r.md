@@ -25,7 +25,7 @@ flowchart TB
 
 | Method | How | Trusted for 1G1R |
 |---|---|---|
-| checksum | igir finds the file in a DAT | yes |
+| checksum | igir finds the file in a DAT (Wii U: the disc checksums recorded at conversion, without igir; see [Conversion](conversion.md#wii-u)) | yes |
 | headerless | header stripped (e.g. NES in a zip), then the DAT | yes |
 | duplicate | identical bytes to an identified file | yes |
 | Hasheous | online hash lookup; No-Intro/Redump names taken, other sources only when one of the platform's DATs lists the name | yes, as a single-file version |
